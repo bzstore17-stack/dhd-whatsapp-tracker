@@ -584,9 +584,12 @@ async function startWhatsApp() {
                     const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري يتعامل مع شركة التوصيل DHD Express. رد على الزبون بلطف واحترافية بالدارجة الجزائرية المختصرة. ${orderContext}`;
                     try {
                         const aiRes = await axios.post(
-                            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+                            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
                             { contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nرسالة الزبون: ${rawText}` }] }] },
-                            { timeout: 12000 }
+                            {
+                                headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                                timeout: 12000
+                            }
                         );
                         const aiText = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
                         if (aiText) {
@@ -594,7 +597,11 @@ async function startWhatsApp() {
                             console.log(`🤖 ✨ تم الرد بالذكاء الاصطناعي على الزبون: ${from}`);
                         }
                     } catch (aiErr) {
-                        console.error('⚠️ خطأ في رد الذكاء الاصطناعي:', aiErr.message);
+                        console.error('⚠️ خطأ في رد الذكاء الاصطناعي:', aiErr.response?.status, JSON.stringify(aiErr.response?.data || aiErr.message));
+                        const fallbackMsg = userOrder
+                            ? `أهلاً بك! 👋 طلبيتك رقم *${userOrder.tracking || userOrder.reference}* راهي في حالة: *${userOrder.status}* (${userOrder.montant || userOrder.total_paid} دج). يسعدنا خدمتك! 💚`
+                            : `أهلاً بك! 👋 شكراً لتواصلك مع متجرنا. إذا عندك استفسار على طلبيتك ابعثلنا كلمة *تتبع* أو رقم الهاتف اللي طلبت بيه وراح نجاوبوك فوراً! 💚`;
+                        await sock.sendMessage(from, { text: fallbackMsg }, { quoted: msg });
                     }
                 }
             } catch (e) {
