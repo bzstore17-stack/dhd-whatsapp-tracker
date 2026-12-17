@@ -584,7 +584,7 @@ async function startWhatsApp() {
                     const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري يتعامل مع شركة التوصيل DHD Express. رد على الزبون بلطف واحترافية بالدارجة الجزائرية المختصرة. ${orderContext}`;
                     try {
                         const aiRes = await axios.post(
-                            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+                            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
                             { contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nرسالة الزبون: ${rawText}` }] }] },
                             { timeout: 12000 }
                         );
