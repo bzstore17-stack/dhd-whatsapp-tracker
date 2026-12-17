@@ -26,33 +26,48 @@ let intervalsStarted = false;
 let lastCheckedMinute = "";
 let cachedOrders = [];
 
-// ملف لتخزين الطلبيات التي تم إرسال إشعارات لها منعاً للتكرار
+// ملف لتخزين الطلبيات التي تم إرسال إشعارات لها منعاً للتكرار (مع حفظ في MongoDB)
 const SENT_LOG_FILE = path.join(__dirname, 'sent_orders.json');
+let sentOrdersSet = new Set();
+let sentOrdersCollection = null;
 
-function getSentOrders() {
-    if (fs.existsSync(SENT_LOG_FILE)) {
-        try {
-            return JSON.parse(fs.readFileSync(SENT_LOG_FILE, 'utf8'));
-        } catch (e) {
-            return [];
-        }
+if (fs.existsSync(SENT_LOG_FILE)) {
+    try {
+        const arr = JSON.parse(fs.readFileSync(SENT_LOG_FILE, 'utf8'));
+        if (Array.isArray(arr)) arr.forEach(k => sentOrdersSet.add(k));
+    } catch (e) {}
+}
+
+async function initSentOrdersMongo() {
+    if (!process.env.MONGODB_URI) return;
+    try {
+        const { MongoClient } = require('mongodb');
+        const client = new MongoClient(process.env.MONGODB_URI);
+        await client.connect();
+        sentOrdersCollection = client.db('dhd_whatsapp').collection('sent_orders');
+        const docs = await sentOrdersCollection.find({}).toArray();
+        docs.forEach(d => { if (d._id) sentOrdersSet.add(d._id); });
+        console.log(`✅ تم تحميل ${sentOrdersSet.size} إشعار سابق من MongoDB (منع التكرار)`);
+    } catch (e) {
+        console.error('⚠️ تعذر تحميل sent_orders من MongoDB:', e.message);
     }
-    return [];
 }
 
 function saveSentOrder(trackingCode, messageType) {
-    const sent = getSentOrders();
     const key = `${trackingCode}_${messageType}`;
-    if (!sent.includes(key)) {
-        sent.push(key);
-        fs.writeFileSync(SENT_LOG_FILE, JSON.stringify(sent, null, 2));
+    if (!sentOrdersSet.has(key)) {
+        sentOrdersSet.add(key);
+        try {
+            fs.writeFileSync(SENT_LOG_FILE, JSON.stringify([...sentOrdersSet], null, 2));
+        } catch (e) {}
+        if (sentOrdersCollection) {
+            sentOrdersCollection.updateOne({ _id: key }, { $set: { createdAt: new Date() } }, { upsert: true }).catch(() => {});
+        }
     }
 }
 
 function isOrderSent(trackingCode, messageType) {
-    const sent = getSentOrders();
-    const key = `${trackingCode}_${messageType}`;
-    return sent.includes(key);
+    return sentOrdersSet.has(`${trackingCode}_${messageType}`);
 }
 
 function formatWhatsAppNumber(phone) {
@@ -992,4 +1007,4 @@ async function sendDailyReport() {
 }
 
 // بدء التشغيل
-startWhatsApp();
+initSentOrdersMongo().then(() => startWhatsApp());
