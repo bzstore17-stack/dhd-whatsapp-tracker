@@ -73,6 +73,26 @@ async function sendWhatsAppMessage(jid, text) {
     await sock.sendMessage(jid, { text });
 }
 
+function getAdminPhones() {
+    const list = Array.isArray(config.admin_phones) && config.admin_phones.length > 0
+        ? config.admin_phones
+        : [config.my_phone_number];
+    return [...new Set(list.filter(Boolean))];
+}
+
+async function sendToAdmins(text) {
+    for (const phone of getAdminPhones()) {
+        const waId = formatWhatsAppNumber(phone);
+        if (waId) {
+            try {
+                await sendWhatsAppMessage(waId, text);
+            } catch (e) {
+                console.error(`⚠️ تعذر الإرسال للأدمن ${phone}:`, e.message);
+            }
+        }
+    }
+}
+
 // 🌐 سيرفر عرض الـ QR + كود الرقم 8 أرقام + نقطة إرسال التحديثات
 const PORT = process.env.PORT || 3000;
 const server = http.createServer((req, res) => {
@@ -429,15 +449,16 @@ async function startWhatsApp() {
                     '';
                 const text = rawText.toLowerCase().trim();
                 const senderPhone = from.split('@')[0];
-                const ownerPhone = formatWhatsAppNumber(config.my_phone_number)?.split('@')[0];
+                const adminNumbers = getAdminPhones().map(p => formatWhatsAppNumber(p)?.split('@')[0]).filter(Boolean);
+                const isAdmin = msg.key.fromMe || adminNumbers.includes(senderPhone);
 
-                if ((text === 'تقرير' || text === 'حالة') && (msg.key.fromMe || senderPhone === ownerPhone)) {
+                if ((text === 'تقرير' || text === 'حالة') && isAdmin) {
                     console.log('📊 تم طلب التقرير الفوري عبر الواتساب...');
                     await sendDailyReport();
                     continue;
                 }
 
-                if ((text === 'ستوك' || text === 'stock' || text === 'المخزون') && (msg.key.fromMe || senderPhone === ownerPhone)) {
+                if ((text === 'ستوك' || text === 'stock' || text === 'المخزون') && isAdmin) {
                     const stock = getStockSummary(cachedOrders || []);
                     const entries = Object.entries(stock);
                     if (entries.length === 0) {
@@ -452,8 +473,8 @@ async function startWhatsApp() {
                     continue;
                 }
 
-                // 🔍 بحث سريع عن طلبية برقم التتبع أو الهاتف (لصاحب المتجر)
-                if ((msg.key.fromMe || senderPhone === ownerPhone) && cachedOrders.length > 0) {
+                // 🔍 بحث سريع عن طلبية برقم التتبع أو الهاتف (لصاحب المتجر والأدمن)
+                if (isAdmin && cachedOrders.length > 0) {
                     const cleanQuery = text.replace(/\s+/g, '');
                     if (cleanQuery.length >= 6) {
                         const found = cachedOrders.find(o => {
