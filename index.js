@@ -329,7 +329,8 @@ async function startWhatsApp() {
         default: makeWASocket,
         useMultiFileAuthState,
         DisconnectReason,
-        fetchLatestBaileysVersion
+        fetchLatestBaileysVersion,
+        downloadMediaMessage
     } = await import('@whiskeysockets/baileys');
 
     const authDir = path.join(__dirname, 'baileys_auth');
@@ -607,9 +608,10 @@ ${storeUrl}
                     continue;
                 }
 
-                // 🤖 بوت الذكاء الاصطناعي للرد على الزبائن بالدارجة الجزائرية (مع ذاكرة المحادثة)
+                // 🤖 بوت الذكاء الاصطناعي للرد على الزبائن بالدارجة الجزائرية (نص + فوكال مع ذاكرة المحادثة)
                 const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
-                if (geminiKey && rawText.trim().length > 1) {
+                const isAudio = !!msg.message.audioMessage;
+                if (geminiKey && (isAudio || rawText.trim().length > 1)) {
                     if (!global.chatHistory) global.chatHistory = new Map();
                     const history = global.chatHistory.get(from) || [];
 
@@ -622,13 +624,27 @@ ${storeUrl}
                         ? `معلومات طلبية الزبون: رقم التتبع=${userOrder.tracking || userOrder.reference}, الحالة=${userOrder.status}, السومة=${userOrder.montant || userOrder.total_paid} دج, العنوان=${userOrder.adresse || userOrder.wilaya}.`
                         : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
                     const storeContext = storeUrl ? `رابط المتجر الإلكتروني للطلب: ${storeUrl}.` : '';
-                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. ${storeContext} ${orderContext}`;
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. ${storeContext} ${orderContext}`;
+
+                    let userParts = [{ text: rawText }];
+                    if (isAudio) {
+                        try {
+                            const audioBuffer = await downloadMediaMessage(msg, 'buffer', {});
+                            const mime = msg.message.audioMessage.mimetype || 'audio/ogg; codecs=opus';
+                            userParts = [
+                                { inlineData: { mimeType: mime.split(';')[0], data: audioBuffer.toString('base64') } },
+                                { text: 'اسمع هاذ الرسالة الصوتية تاع الزبون وجاوبو على حساب واش قال فيها بالدارجة الجزائرية.' }
+                            ];
+                        } catch (dlErr) {
+                            console.error('⚠️ تعذر تحميل الفوكال:', dlErr.message);
+                        }
+                    }
 
                     const contents = [
                         { role: 'user', parts: [{ text: systemPrompt }] },
                         { role: 'model', parts: [{ text: 'فهمت، راني واجد نعاون الزبون بدقة.' }] },
                         ...history,
-                        { role: 'user', parts: [{ text: rawText }] }
+                        { role: 'user', parts: userParts }
                     ];
 
                     try {
