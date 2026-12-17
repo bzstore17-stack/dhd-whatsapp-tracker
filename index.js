@@ -405,6 +405,38 @@ async function startWhatsApp() {
                     continue;
                 }
 
+                // 🔍 بحث سريع عن طلبية برقم التتبع أو الهاتف (لصاحب المتجر)
+                if ((msg.key.fromMe || senderPhone === ownerPhone) && cachedOrders.length > 0) {
+                    const cleanQuery = text.replace(/\s+/g, '');
+                    if (cleanQuery.length >= 6) {
+                        const found = cachedOrders.find(o => {
+                            const tr = String(o.tracking || o.reference || '').toLowerCase();
+                            const ph = String(o.phone || o.phone_2 || o.telephone || o.telephone_2 || '').replace(/\D/g, '');
+                            return (tr && tr.includes(cleanQuery)) || (ph && ph.includes(cleanQuery.replace(/\D/g, '')) && cleanQuery.replace(/\D/g, '').length >= 6);
+                        });
+                        if (found) {
+                            const tr = found.tracking || found.reference || '-';
+                            const name = found.client || found.nom_client || '-';
+                            const ph = found.phone || found.phone_2 || found.telephone || '-';
+                            const city = found.adresse || found.wilaya || found.commune || '-';
+                            const price = parseFloat(found.montant || found.total_paid || 0) || 0;
+                            const st = found.status || 'غير محدد';
+                            const reason = found.status_reason || found.cancel_reason || '';
+                            const searchReply =
+`🔍 *نتيجة البحث عن الطلبية:*
+
+📦 التتبع: *${tr}*
+📌 الحالة: *${st}*${reason ? `\n📝 السبب: ${reason}` : ''}
+👤 الزبون: *${name}*
+📞 الهاتف: *${ph}*
+📍 العنوان: ${city}
+💰 السومة: *${price.toLocaleString()} دج*`;
+                            await sendWhatsAppMessage(from, searchReply);
+                            continue;
+                        }
+                    }
+                }
+
                 if (msg.key.fromMe) continue;
 
                 const isTrackingQuery =
