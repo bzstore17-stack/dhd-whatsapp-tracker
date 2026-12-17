@@ -1,17 +1,30 @@
-const { Client, LocalAuth } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
-const qrcodeImage = require('qrcode');
 const http = require('http');
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
+const qrcode = require('qrcode-terminal');
+const qrcodeImage = require('qrcode');
+const pino = require('pino');
+
+// 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
+process.on('uncaughtException', (err) => {
+    console.error('⚠️ خطأ غير متوقع:', err.message);
+});
+process.on('unhandledRejection', (reason) => {
+    console.error('⚠️ Promise غير معالج:', reason);
+});
 
 // تحميل الإعدادات
 const config = require('./config.json');
 
-// متغيرات الربط المباشر
+// متغيرات الحالة والربط
+let sock = null;
 let currentQrDataUrl = null;
 let currentPairingCode = null;
+let isConnected = false;
+let intervalsStarted = false;
+let lastCheckedMinute = "";
+let cachedOrders = [];
 
 // ملف لتخزين الطلبيات التي تم إرسال إشعارات لها منعاً للتكرار
 const SENT_LOG_FILE = path.join(__dirname, 'sent_orders.json');
@@ -50,20 +63,35 @@ function formatWhatsAppNumber(phone) {
     } else if (!clean.startsWith('213')) {
         clean = '213' + clean;
     }
-    return `${clean}@c.us`;
+    return `${clean}@s.whatsapp.net`;
 }
 
-// 🌐 سيرفر عرض الـ QR + كود الرقم 8 أرقام (Pairing Code)
+async function sendWhatsAppMessage(jid, text) {
+    if (!sock || !isConnected) {
+        throw new Error('واتساب غير متصل حالياً');
+    }
+    await sock.sendMessage(jid, { text });
+}
+
+// 🌐 سيرفر عرض الـ QR + كود الرقم 8 أرقام + نقطة إرسال التحديثات
 const PORT = process.env.PORT || 3000;
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    
+
+    if (req.url === '/send-delivery-updates') {
+        sendDeliveryUpdates()
+            .then(() => { res.end('✅ تم إرسال الرسائل لجميع الزبائن.'); })
+            .catch(err => { console.error(err); res.end('❌ فشل الإرسال: ' + err.message); });
+        return;
+    }
+
     if (currentPairingCode || currentQrDataUrl) {
         res.end(`
             <!DOCTYPE html>
             <html lang="ar" dir="rtl">
             <head>
                 <meta charset="UTF-8">
+                <meta http-equiv="refresh" content="20">
                 <title>DHD Express WhatsApp Connection</title>
                 <style>
                     body { font-family: system-ui, sans-serif; text-align: center; background: #0f172a; color: #fff; padding: 30px; }
@@ -76,13 +104,13 @@ const server = http.createServer((req, res) => {
             </head>
             <body>
                 <div class="card">
-                    <h1>🔑 ربط الواتساب (0673789179)</h1>
+                    <h1>🔑 ربط الواتساب (${config.my_phone_number})</h1>
                     
                     ${currentPairingCode ? `
                         <p><b>الخيار الأسهل السريع:</b> ادخل هذا الكود المكون من 8 أرقام مباشرة في الواتساب:</p>
                         <div class="code-box">${currentPairingCode}</div>
-                        <div class="step">1️⃣ من تطبيق الواتساب: <b>Appareils connectés</b></div>
-                        <div class="step">2️⃣ اضغط <b>Connecter un appareil</b> ثم <b>Lier avec le numéro de téléphone</b> (بالأسفل)</div>
+                        <div class="step">1️⃣ من تطبيق الواتساب: <b>الأجهزة المرتبطة (Appareils connectés)</b></div>
+                        <div class="step">2️⃣ اضغط <b>ربط جهاز</b> ثم <b>الربط برقم الهاتف</b> (بالأسفل)</div>
                         <div class="step">3️⃣ اكتب الكود المكون من 8 أرقام أعلاه!</div>
                     ` : ''}
 
@@ -95,7 +123,7 @@ const server = http.createServer((req, res) => {
             </body>
             </html>
         `);
-    } else {
+    } else if (isConnected) {
         res.end(`
             <!DOCTYPE html>
             <html lang="ar" dir="rtl">
@@ -111,7 +139,29 @@ const server = http.createServer((req, res) => {
             <body>
                 <div class="card">
                     <h1>✅ النظام متصل ويعمل أونلاين 24/7</h1>
-                    <p>تم ربط الواتساب بنجاح والنظام يتفقد طلبيات DHD Express بانتظام.</p>
+                    <p>تم ربط الواتساب بنجاح (${config.my_phone_number}) والنظام يتفقد طلبيات DHD Express بانتظام.</p>
+                </div>
+            </body>
+            </html>
+        `);
+    } else {
+        res.end(`
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+                <meta charset="UTF-8">
+                <meta http-equiv="refresh" content="4">
+                <title>DHD Express WhatsApp Starting</title>
+                <style>
+                    body { font-family: system-ui, sans-serif; text-align: center; background: #0f172a; color: #fff; padding: 50px; }
+                    .card { background: #1e293b; display: inline-block; padding: 40px; border-radius: 16px; }
+                    h1 { color: #f59e0b; }
+                </style>
+            </head>
+            <body>
+                <div class="card">
+                    <h1>⏳ جاري تشغيل النظام وتوليد رمز QR...</h1>
+                    <p>الصفحة تتحدث تلقائياً كل 4 ثواني، يرجى الانتظار قليلاً.</p>
                 </div>
             </body>
             </html>
@@ -123,154 +173,205 @@ server.listen(PORT, () => {
     console.log(`🌐 سيرفر العرض شغال على المنفذ: ${PORT}`);
 });
 
-// إعداد خيارات Puppeteer المتوافقة مع السيرفر السحابي
-const puppeteerArgs = {
-    headless: true,
-    args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-accelerated-2d-canvas',
-        '--no-first-run',
-        '--no-zygote',
-        '--single-process',
-        '--disable-gpu'
-    ]
-};
+// 🚀 تشغيل واتساب عبر Baileys (سريع وبدون كروم)
+async function startWhatsApp() {
+    const {
+        default: makeWASocket,
+        useMultiFileAuthState,
+        DisconnectReason,
+        fetchLatestBaileysVersion
+    } = await import('@whiskeysockets/baileys');
 
-if (process.env.PUPPETEER_EXECUTABLE_PATH) {
-    puppeteerArgs.executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
-}
-
-const client = new Client({
-    authStrategy: new LocalAuth({
-        clientId: "dhd-session"
-    }),
-    puppeteer: puppeteerArgs
-});
-
-client.on('qr', async (qr) => {
-    console.log('\n==================================================');
-    console.log('📱 تم توليد الـ QR + طلب كود الرقم (Pairing Code)...');
-    console.log('==================================================\n');
-    
-    qrcode.generate(qr, { small: true });
-    
-    try {
-        currentQrDataUrl = await qrcodeImage.toDataURL(qr);
-    } catch (err) {
-        console.error("خطأ تحويل الـ QR:", err);
+    const authDir = path.join(__dirname, 'baileys_auth');
+    let state, saveCreds, clearMongoAuth = null;
+    if (process.env.MONGODB_URI) {
+        console.log('🍃 جاري الاتصال بـ MongoDB لحفظ جلسة الواتساب...');
+        const { useMongoDBAuthState } = require('./mongoAuth');
+        const mongoAuth = await useMongoDBAuthState(process.env.MONGODB_URI);
+        state = mongoAuth.state;
+        saveCreds = mongoAuth.saveCreds;
+        clearMongoAuth = mongoAuth.clearAll;
+        console.log('✅ تم تفعيل حفظ الجلسة في MongoDB!');
+    } else {
+        const localAuth = await useMultiFileAuthState(authDir);
+        state = localAuth.state;
+        saveCreds = localAuth.saveCreds;
     }
+    const { version } = await fetchLatestBaileysVersion();
 
-    // طلب كود الربط بالأرقام الـ 8 من واتساب مباشرة بدون كاميرا
-    try {
-        if (typeof client.requestPairingCode === 'function') {
-            const pairingCode = await client.requestPairingCode('213673789179');
-            currentPairingCode = pairingCode;
-            console.log(`🔑 🔑 كود الربط بالأرقام (Pairing Code): ${pairingCode}`);
+    sock = makeWASocket({
+        version,
+        logger: pino({ level: 'silent' }),
+        auth: state,
+        printQRInTerminal: false,
+        browser: ['DHD Tracker', 'Chrome', '120.0.0']
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    let pairingRequested = false;
+
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+
+        if (qr) {
+            isConnected = false;
+            console.log('\n==================================================');
+            console.log('📱 تم توليد الـ QR (Baileys)...');
+            console.log('==================================================\n');
+            qrcode.generate(qr, { small: true });
+
+            try {
+                currentQrDataUrl = await qrcodeImage.toDataURL(qr);
+            } catch (err) {
+                console.error("خطأ تحويل الـ QR:", err);
+            }
+
+            if (!pairingRequested && !sock.authState.creds.registered && config.my_phone_number) {
+                pairingRequested = true;
+                setTimeout(async () => {
+                    try {
+                        const code = await sock.requestPairingCode(config.my_phone_number);
+                        currentPairingCode = code;
+                        console.log(`🔑 كود الربط بالأرقام (${config.my_phone_number}): ${code}`);
+                    } catch (err) {
+                        console.log("⚠️ تعذر توليد كود الأرقام، اعتمد على الـ QR:", err.message);
+                    }
+                }, 1500);
+            }
         }
-    } catch (err) {
-        console.log("إشعارات كود الأرقام غير مدعومة بالنسخة، الاعتماد على QR.");
-    }
-});
 
-// ✅ إعادة الاتصال تلقائياً عند الانقطاع
-client.on('disconnected', (reason) => {
-    console.log(`\n🔴 واتساب انقطع! السبب: ${reason}`);
-    console.log('🔄 جاري إعادة الاتصال تلقائياً خلال 10 ثواني...');
-    currentQrDataUrl = null;
-    currentPairingCode = null;
-    setTimeout(() => {
-        console.log('🔄 إعادة تشغيل واتساب...');
-        client.initialize();
-    }, 10000);
-});
+        if (connection === 'open') {
+            isConnected = true;
+            currentQrDataUrl = null;
+            currentPairingCode = null;
+            pairingRequested = false;
+            console.log(`\n✅ تم الاتصال بنجاح بـ واتساب الرقم (${config.my_phone_number})!`);
+            console.log(`⏰ الأوقات المحددة للتقرير اليومي هي: ${config.scheduled_times.join(' - ')}`);
 
-client.on('auth_failure', (msg) => {
-    console.error(`\n❌ فشل المصادقة: ${msg}`);
-    console.log('🔄 جاري إعادة المحاولة خلال 15 ثانية...');
-    setTimeout(() => {
-        client.initialize();
-    }, 15000);
-});
+            console.log('\n🔄 جاري فحص طلبيات منصة DHD Express الحقيقية الآن...\n');
+            await checkAndNotifyOrders();
 
-let lastCheckedMinute = "";
-let cachedOrders = [];
+            if (!intervalsStarted) {
+                intervalsStarted = true;
 
-client.on('ready', async () => {
-    currentQrDataUrl = null;
-    currentPairingCode = null;
-    console.log('\n✅ تم الاتصال بنجاح بـ واتساب الرقم (0673789179)!');
-    console.log(`⏰ الأوقات المحددة للتقرير اليومي هي: ${config.scheduled_times.join(' - ')}`);
+                // ✅ فحص مستمر كل 5 دقائق للطلبيات الجديدة
+                setInterval(async () => {
+                    if (isConnected) {
+                        console.log(`\n🔄 [فحص دوري] جاري البحث عن طلبيات جديدة...`);
+                        await checkAndNotifyOrders();
+                    }
+                }, 5 * 60 * 1000);
 
-    // فحص فوري عند الاتصال
-    console.log('\n🔄 جاري فحص طلبيات منصة DHD Express الحقيقية الآن...\n');
-    await checkAndNotifyOrders();
+                // ⏰ تقرير يومي في الأوقات المجدولة فقط
+                setInterval(() => {
+                    if (!isConnected) return;
+                    const now = new Date();
+                    const hours = String(now.getHours()).padStart(2, '0');
+                    const minutes = String(now.getMinutes()).padStart(2, '0');
+                    const currentTime = `${hours}:${minutes}`;
 
-    // ✅ فحص مستمر كل 5 دقائق للطلبيات الجديدة
-    setInterval(async () => {
-        console.log(`\n🔄 [فحص دوري] جاري البحث عن طلبيات جديدة...`);
-        await checkAndNotifyOrders();
-    }, 5 * 60 * 1000); // كل 5 دقائق
+                    if (config.scheduled_times.includes(currentTime) && lastCheckedMinute !== currentTime) {
+                        lastCheckedMinute = currentTime;
+                        console.log(`\n⏰ حان الوقت المجدول (${currentTime})! جاري إرسال التقرير اليومي...`);
+                        sendDailyReport();
+                    }
+                }, 30000);
 
-    // ⏰ تقرير يومي في الأوقات المجدولة فقط
-    setInterval(() => {
-        const now = new Date();
-        const hours = String(now.getHours()).padStart(2, '0');
-        const minutes = String(now.getMinutes()).padStart(2, '0');
-        const currentTime = `${hours}:${minutes}`;
-
-        if (config.scheduled_times.includes(currentTime) && lastCheckedMinute !== currentTime) {
-            lastCheckedMinute = currentTime;
-            console.log(`\n⏰ حان الوقت المجدول (${currentTime})! جاري إرسال التقرير اليومي...`);
-            sendDailyReport();
+                // ✅ Keep-Alive: بينج كل 4 دقائق باش Render ما يوقفش
+                const SERVICE_URL = process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
+                setInterval(async () => {
+                    try {
+                        await axios.get(SERVICE_URL);
+                        console.log(`📡 [Keep-Alive] ping نجح ✅`);
+                    } catch (e) {
+                        console.log(`⚠️ [Keep-Alive] فشل البينج`);
+                    }
+                }, 4 * 60 * 1000);
+            }
         }
-    }, 30000);
 
-    // ✅ Keep-Alive: بينج كل 4 دقائق باش Render ما يوقفش
-    const SERVICE_URL = process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
-    setInterval(async () => {
-        try {
-            await axios.get(SERVICE_URL);
-            console.log(`📡 [Keep-Alive] ping نجح ✅`);
-        } catch (e) {
-            console.log(`⚠️ [Keep-Alive] فشل البينج`);
+        if (connection === 'close') {
+            isConnected = false;
+            currentQrDataUrl = null;
+            currentPairingCode = null;
+            pairingRequested = false;
+
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+            console.log(`\n🔴 واتساب انقطع! (كود: ${statusCode || 'غير معروف'})`);
+
+            if (!shouldReconnect) {
+                console.log('🗑️ تم تسجيل الخروج، جاري حذف الجلسة وإعادة التشغيل...');
+                try {
+                    if (clearMongoAuth) {
+                        await clearMongoAuth();
+                    } else if (fs.existsSync(authDir)) {
+                        fs.rmSync(authDir, { recursive: true, force: true });
+                    }
+                } catch (e) {}
+            }
+
+            console.log('🔄 جاري إعادة الاتصال خلال 5 ثواني...');
+            setTimeout(() => startWhatsApp(), 5000);
         }
-    }, 4 * 60 * 1000); // كل 4 دقائق
-});
+    });
 
-// 💬 الرد التلقائي الآلي على أسئلة الزبائن
-client.on('message', async (msg) => {
-    try {
-        const text = (msg.body || '').toLowerCase().trim();
-        const isTrackingQuery = 
-            text.includes('تتبع') || 
-            text.includes('فين') || 
-            text.includes('وين') || 
-            text.includes('طلبيتي') || 
-            text.includes('شحال') || 
-            text.includes('وصلت');
+    // 💬 الرد التلقائي الآلي على أسئلة الزبائن
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return;
+        for (const msg of messages) {
+            try {
+                if (!msg.message) continue;
+                const from = msg.key.remoteJid;
+                if (!from || from.endsWith('@g.us')) continue;
 
-        if (isTrackingQuery && cachedOrders.length > 0) {
-            const userOrder = cachedOrders.find(o => {
-                const p = String(o.telephone || o.telephone_2 || '');
-                return p && formatWhatsAppNumber(p) === msg.from;
-            });
+                const rawText =
+                    msg.message.conversation ||
+                    msg.message.extendedTextMessage?.text ||
+                    '';
+                const text = rawText.toLowerCase().trim();
+                const senderPhone = from.split('@')[0];
+                const ownerPhone = formatWhatsAppNumber(config.my_phone_number)?.split('@')[0];
 
-            if (userOrder) {
-                const trackingCode = userOrder.tracking || userOrder.reference;
-                const subState = userOrder.current_sub_state;
-                const isPostponed = !!userOrder.postponed_to;
-                
-                let statusText = 'على قيد التوصيل';
-                if (subState === 5) statusText = 'تم التسليم بنجاح (Livré)';
-                else if (isPostponed) statusText = `مؤجلة ليوم ${userOrder.postponed_to}`;
-                else if (userOrder.stop_desk === 1) statusText = 'متوفرة في المكتب';
+                if ((text === 'تقرير' || text === 'حالة') && (msg.key.fromMe || senderPhone === ownerPhone)) {
+                    console.log('📊 تم طلب التقرير الفوري عبر الواتساب...');
+                    await sendDailyReport();
+                    continue;
+                }
 
-                const city = userOrder.wilaya || userOrder.commune || '';
-                const price = userOrder.total_paid || userOrder.price || 0;
+                if (msg.key.fromMe) continue;
 
-                const replyMsg = 
+                const isTrackingQuery =
+                    text.includes('تتبع') ||
+                    text.includes('فين') ||
+                    text.includes('وين') ||
+                    text.includes('طلبيتي') ||
+                    text.includes('شحال') ||
+                    text.includes('وصلت');
+
+                if (isTrackingQuery && cachedOrders.length > 0) {
+                    const senderPhone = from.split('@')[0];
+                    const userOrder = cachedOrders.find(o => {
+                        const p = String(o.telephone || o.telephone_2 || '');
+                        const formatted = formatWhatsAppNumber(p);
+                        return formatted && formatted.split('@')[0] === senderPhone;
+                    });
+
+                    if (userOrder) {
+                        const trackingCode = userOrder.tracking || userOrder.reference;
+                        const subState = userOrder.current_sub_state;
+                        const isPostponed = !!userOrder.postponed_to;
+
+                        let statusText = 'على قيد التوصيل';
+                        if (subState === 5) statusText = 'تم التسليم بنجاح (Livré)';
+                        else if (isPostponed) statusText = `مؤجلة ليوم ${userOrder.postponed_to}`;
+                        else if (userOrder.stop_desk === 1) statusText = 'متوفرة في المكتب';
+
+                        const city = userOrder.wilaya || userOrder.commune || '';
+                        const price = userOrder.total_paid || userOrder.price || 0;
+
+                        const replyMsg =
 `أهلاً بك! 👋
 
 📋 حالة طلبك الحالية هي: *${statusText}*
@@ -280,14 +381,16 @@ client.on('message', async (msg) => {
 
 يسعدنا دائماً خدمتك! 💚`;
 
-                await msg.reply(replyMsg);
-                console.log(`🤖 💬 تم الرد الآلي التلقائي على الزبون: ${msg.from}`);
+                        await sock.sendMessage(from, { text: replyMsg }, { quoted: msg });
+                        console.log(`🤖 💬 تم الرد الآلي التلقائي على الزبون: ${from}`);
+                    }
+                }
+            } catch (e) {
+                console.error("خطأ في الرد الآلي:", e.message);
             }
         }
-    } catch (e) {
-        console.error("خطأ في الرد الآلي:", e.message);
-    }
-});
+    });
+}
 
 // ✅ دالة جلب الطلبيات من DHD API
 async function fetchDhdOrders() {
@@ -296,7 +399,7 @@ async function fetchDhdOrders() {
         return null;
     }
     try {
-        const response = await axios.post(config.dhd_api_url, {}, {
+        const response = await axios.get(config.dhd_api_url, {
             headers: {
                 'Authorization': `Bearer ${config.dhd_api_token}`,
                 'Accept': 'application/json'
@@ -324,15 +427,16 @@ async function checkAndNotifyOrders() {
 
     for (const order of cachedOrders) {
         const trackingCode = String(order.tracking || order.reference || '');
-        const customerName = String(order.nom_client || 'الزبون المحترم').trim();
-        const customerPhone = order.telephone || order.telephone_2;
-        const city = order.wilaya || order.commune || 'مدينتك';
-        const price = parseFloat(order.total_paid || 0) || 0;
+        const customerName = String(order.client || order.nom_client || 'الزبون المحترم').trim();
+        const customerPhone = order.phone || order.phone_2 || order.telephone || order.telephone_2;
+        const city = order.adresse || order.wilaya || order.commune || 'مدينتك';
+        const price = parseFloat(order.montant || order.total_paid || 0) || 0;
 
         const isStopDesk = order.stop_desk === 1;
         const subState = order.current_sub_state;
-        const isPostponed = !!order.postponed_to;
-        const isReturn = order.is_return === 1 || String(order.status || '').includes('retour');
+        const statusStr = String(order.status || '').toLowerCase();
+        const isPostponed = !!order.postponed_to || statusStr.includes('report');
+        const isReturn = order.is_return === 1 || !!order.return_id || statusStr.includes('retour');
 
         const driverName = order.driver_name;
         const driverPhone = order.driver_phone;
@@ -344,13 +448,13 @@ async function checkAndNotifyOrders() {
         const officeMapsLink = deskInfo.hub_location_map || `https://www.google.com/maps/search/DHD+Express+${encodeURIComponent(city)}`;
         const officePhoneLine = officePhone ? `📞 هاتف المكتب للتواصل: *${officePhone}*\n` : '';
 
-        const isStrictlyDelivered = (subState === 5 || String(order.status || '').includes('livré')) && !isPostponed && !isReturn;
+        const isStrictlyDelivered = (subState === 5 || !!order.livred_at || statusStr.includes('livré') || statusStr.includes('livre')) && !isPostponed && !isReturn;
 
-        // 🔍 DEBUG - نشوف كل طلبية وحالتها
-        console.log(`🔎 [${trackingCode}] subState=${subState} | status="${order.status}" | stopDesk=${isStopDesk} | return=${isReturn} | postponed=${isPostponed} | phone=${customerPhone} | delivered=${isStrictlyDelivered}`);
+        console.log(`🔎 [${trackingCode}] status="${order.status}" | stopDesk=${isStopDesk} | return=${isReturn} | postponed=${isPostponed} | phone=${customerPhone} | delivered=${isStrictlyDelivered}`);
 
-        // ✅ رسالة التسليم + طلب التقييم
+        // ✅ رسالة التسليم + طلب التقييم + رابط المتجر
         if (isStrictlyDelivered && !isOrderSent(trackingCode, 'REVIEW')) {
+            const storeLinkLine = config.store_url ? `\n🛍️ تصفح جديدنا دائماً عبر متجرنا:\n${config.store_url}\n` : '';
             const reviewMsg =
 `مرحباً ${customerName} 👋
 
@@ -358,32 +462,90 @@ async function checkAndNotifyOrders() {
 
 نتمنى أن تكون الطلبية والخدمة قد نالت إعجابك 💚
 كيف كانت تجربتك معنا؟ ⭐⭐⭐⭐⭐
-
+${storeLinkLine}
 إذا كان لديك أي استفسار أو ملحوظة، يسعدنا تواصلك معنا دائماً!
 شكراً لاختياركم متجرنا 🛍️`;
             if (customerPhone) {
                 const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await client.sendMessage(waId, reviewMsg); countSent++; }
+                if (waId) { await sendWhatsAppMessage(waId, reviewMsg); countSent++; }
                 console.log(`🌟 ✅ تم إرسال [التقييم]: ${customerName} (${customerPhone}) - ${trackingCode}`);
             }
             saveSentOrder(trackingCode, 'REVIEW');
         }
 
-        // 🚨 تنبيه إنقاذ الروتور
-        if ((isReturn || order.cancel_reason) && !isOrderSent(trackingCode, 'RETOUR_RESCUE')) {
+        // 💰 إشعار لصاحب المتجر عند تسليم الطلبية (السومة + الاسم + الولاية)
+        if (isStrictlyDelivered && !isOrderSent(trackingCode, 'DELIVERED_ADMIN')) {
+            const myWaId = formatWhatsAppNumber(config.my_phone_number);
+            const adminMsg =
+`💰 *مبروك! تم تسليم طلبية (Livré)*
+
+📦 رقم التتبع: *${trackingCode}*
+👤 الزبون: *${customerName}*
+📍 الولاية/العنوان: *${city}*
+💵 السومة اللي لحقتك: *${price.toLocaleString()} دج*`;
+            if (myWaId) {
+                await sendWhatsAppMessage(myWaId, adminMsg);
+                countSent++;
+                console.log(`💰 ✅ تم إرسال [إشعار التسليم لصاحب المتجر]: ${customerName} - ${price} دج`);
+            }
+            saveSentOrder(trackingCode, 'DELIVERED_ADMIN');
+        }
+
+        // 📵 تنبيه محاولة توصيل فاشلة / الزبون لم يرد على الموزع (Tentative / Pas de réponse)
+        const reasonStr = String(order.status_reason || order.cancel_reason || '').toLowerCase();
+        const isNoAnswerOrTentative =
+            statusStr.includes('tentative') ||
+            statusStr.includes('pas_de_reponse') ||
+            statusStr.includes('ne_repond') ||
+            statusStr.includes('injoignable') ||
+            statusStr.includes('echec') ||
+            statusStr.includes('report') ||
+            reasonStr.includes('répond') ||
+            reasonStr.includes('repond') ||
+            reasonStr.includes('injoignable') ||
+            reasonStr.includes('tentative') ||
+            reasonStr.includes('لا يرد') ||
+            reasonStr.includes('مغلق');
+
+        if (isNoAnswerOrTentative && !isStrictlyDelivered && !isReturn && !isOrderSent(trackingCode, `TENTATIVE_${statusStr}`)) {
+            const myWaId = formatWhatsAppNumber(config.my_phone_number);
+            const tentativeMsg =
+`📵 *تنبيه محاولة توصيل / الزبون لم يرد!*
+
+📦 رقم التتبع: *${trackingCode}*
+📌 الحالة: *${order.status || 'محاولة توصيل'}*
+👤 الزبون: *${customerName}*
+📞 هاتف الزبون: *${customerPhone || 'غير متوفر'}*
+📍 الولاية/العنوان: ${city}
+💰 المبلغ: ${price} دج
+📝 ملاحظة الموزع: ${order.status_reason || order.cancel_reason || 'الزبون لم يرد على المكالمة'}
+
+اتصل بالزبون ضرك باش يرد على الموزع وما ترجعش روتور!`;
+            if (myWaId) {
+                await sendWhatsAppMessage(myWaId, tentativeMsg);
+                countSent++;
+                console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد/Tentative]: ${trackingCode}`);
+            }
+            saveSentOrder(trackingCode, `TENTATIVE_${statusStr}`);
+        }
+
+        // 🚨 تنبيه إنقاذ الروتور (طلب الزبون الإرجاع / الرفض / الإلغاء)
+        const isRetourOrRefused = isReturn || statusStr.includes('annul') || statusStr.includes('refus') || reasonStr.includes('refus') || reasonStr.includes('retour') || reasonStr.includes('annul') || !!order.cancel_reason;
+        if (isRetourOrRefused && !isOrderSent(trackingCode, 'RETOUR_RESCUE')) {
             const myWaId = formatWhatsAppNumber(config.my_phone_number);
             const rescueMsg =
-`🚨 *تنبيه عاجل لإنقاذ طلبية (Retour Rescue)*
+`🚨 *تنبيه عاجل لإنقاذ طلبية (Retour / رفض)*
 
 الطلبية رقم *${trackingCode}* دخلت حالة إلغاء/مرتجعة!
+📌 الحالة: *${order.status || 'retour'}*
 👤 الزبون: *${customerName}*
-📞 هاتف الزبون: *${customerPhone}*
+📞 هاتف الزبون: *${customerPhone || 'غير متوفر'}*
 📍 المدينة: ${city}
 💰 المبلغ: ${price} دج
-⚠️ السبب: ${order.cancel_reason || 'غير محدد'}
+⚠️ السبب: ${order.status_reason || order.cancel_reason || 'طلب الزبون الإرجاع / رفض الاستلام'}
 
 يرجى الاتصال بالزبون فوراً لمعرفة السبب وإنقاذ الطلبية قبل إعادتها للمصدر!`;
-            await client.sendMessage(myWaId, rescueMsg);
+            await sendWhatsAppMessage(myWaId, rescueMsg);
             console.log(`🚨 ✅ تم إرسال [إنقاذ الروتور]: ${trackingCode}`);
             saveSentOrder(trackingCode, 'RETOUR_RESCUE');
             countSent++;
@@ -406,14 +568,60 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price} دج
 شكراً لثقتكم بنا 💚`;
             if (customerPhone) {
                 const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await client.sendMessage(waId, customerMsg); countSent++; }
+                if (waId) { await sendWhatsAppMessage(waId, customerMsg); countSent++; }
                 console.log(`🏢 ✅ تم إرسال [رسالة المكتب]: ${customerName} (${customerPhone})`);
             }
             saveSentOrder(trackingCode, 'DESK');
         }
 
+        // 📍 إشعار وصول الطلبية لمركز الطرود بالولاية (قبل خروج الموزع)
+        const isAtWilayaHub = statusStr.includes('bureau') || statusStr.includes('centre') || statusStr.includes('hub');
+        if (!isStopDesk && isAtWilayaHub && !isStrictlyDelivered && !isReturn && !isOrderSent(trackingCode, 'ARRIVED_WILAYA')) {
+            const hubMsg =
+`مرحباً ${customerName} 👋
+
+📍 طلبيتك رقم *${trackingCode}* وصلت الآن إلى مركز التوزيع بولايتك (*${city}*)!
+
+قريباً جداً راح يتصل بيك الموزع لتسليم الطلبية.
+💰 المبلغ المستحق: ${price} دج
+
+يرجى إبقاء هاتفك قريباً منك، شكراً لثقتكم بنا 💚`;
+            if (customerPhone) {
+                const waId = formatWhatsAppNumber(customerPhone);
+                if (waId) { await sendWhatsAppMessage(waId, hubMsg); countSent++; }
+                console.log(`📍 ✅ تم إرسال [وصول لمركز الولاية]: ${customerName} (${customerPhone})`);
+            }
+            saveSentOrder(trackingCode, 'ARRIVED_WILAYA');
+        }
+
+        // ⏳ تنبيه الطلبيات المعلّقة أكثر من 48 ساعة
+        const updatedAtStr = order.last_updated_at || order.created_at;
+        if (updatedAtStr && !isStrictlyDelivered && !isReturn && !isOrderSent(trackingCode, 'STUCK_48H')) {
+            const updatedTime = new Date(updatedAtStr).getTime();
+            const hoursDiff = (Date.now() - updatedTime) / (1000 * 60 * 60);
+            if (!isNaN(hoursDiff) && hoursDiff >= 48) {
+                const myWaId = formatWhatsAppNumber(config.my_phone_number);
+                const stuckMsg =
+`⏳ *تنبيه طلبية معلّقة (+48 ساعة)*
+
+الطلبية رقم *${trackingCode}* راهي في نفس الحالة (*${order.status || 'غير محدد'}*) منذ أكثر من *${Math.floor(hoursDiff)} ساعة*!
+👤 الزبون: *${customerName}* (${customerPhone || 'بدون هاتف'})
+📍 الولاية/العنوان: ${city}
+💰 المبلغ: ${price} دج
+
+ينصح بالتواصل مع شركة التوصيل لمتابعتها قبل ما ترجع روتور.`;
+                if (myWaId) {
+                    await sendWhatsAppMessage(myWaId, stuckMsg);
+                    countSent++;
+                    console.log(`⏳ ✅ تم إرسال [تنبيه طلبية معلقة 48h]: ${trackingCode}`);
+                }
+                saveSentOrder(trackingCode, 'STUCK_48H');
+            }
+        }
+
         // 🚗 رسالة التوصيل المنزلي
-        if (!isStopDesk && (subState === 2 || subState === 4 || subState === 1) && !isStrictlyDelivered && !isReturn && !isOrderSent(trackingCode, 'HOME')) {
+        const isInDelivery = subState === 2 || subState === 4 || subState === 1 || statusStr.includes('livraison') || statusStr.includes('wilaya');
+        if (!isStopDesk && isInDelivery && !isStrictlyDelivered && !isReturn && !isOrderSent(trackingCode, 'HOME')) {
             const customerMsg =
 `مرحباً ${customerName} 👋
 
@@ -426,7 +634,7 @@ ${driverPhoneLine}📍 الولاية/المدينة: ${city}
 شكراً لثقتكم بنا 💚`;
             if (customerPhone) {
                 const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await client.sendMessage(waId, customerMsg); countSent++; }
+                if (waId) { await sendWhatsAppMessage(waId, customerMsg); countSent++; }
                 console.log(`🚗 ✅ تم إرسال [توصيل منزلي]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
             }
             saveSentOrder(trackingCode, 'HOME');
@@ -434,6 +642,36 @@ ${driverPhoneLine}📍 الولاية/المدينة: ${city}
     }
 
     console.log(`✅ [فحص منتهي] تم إرسال ${countSent} رسالة جديدة.\n`);
+}
+
+// 📦 إرسال تحديثات القيد التوصيل لجميع العملاء
+async function sendDeliveryUpdates() {
+    if (!cachedOrders || cachedOrders.length === 0) {
+        console.log('⚠️ لا توجد طلبات مخزنة لإرسال تحديثات القيد التوصيل');
+        return;
+    }
+    let sent = 0;
+    for (const order of cachedOrders) {
+        const subState = order.current_sub_state;
+        const statusStr = String(order.status || '').toLowerCase();
+        const isPostponed = !!order.postponed_to || statusStr.includes('report');
+        const isReturn = order.is_return === 1 || !!order.return_id || statusStr.includes('retour');
+        const isStopDesk = order.stop_desk === 1;
+        const isDelivered = subState === 5 || !!order.livred_at || statusStr.includes('livré') || statusStr.includes('livre');
+        if (!isDelivered && !isPostponed && !isReturn && !isStopDesk) {
+            const phone = formatWhatsAppNumber(order.phone || order.phone_2 || order.telephone || order.telephone_2);
+            const tracking = order.tracking || order.reference;
+            const city = order.adresse || order.wilaya || order.commune || '';
+            const price = parseFloat(order.montant || order.total_paid || 0) || 0;
+            const msg = `🟢 طلبك الآن *قيد التوصيل*\n📦 رقم التتبع: ${tracking}\n📍 المدينة: ${city}\n💰 المبلغ: ${price} دج`;
+            if (phone) {
+                await sendWhatsAppMessage(phone, msg);
+                sent++;
+                console.log(`✅ أرسلنا رسالة “قيد التوصيل” للزبون ${phone}`);
+            }
+        }
+    }
+    console.log(`✅ تم إرسال رسائل القيد التوصيل إلى ${sent} زبائن.`);
 }
 
 // ⏰ التقرير اليومي في الأوقات المجدولة فقط
@@ -484,8 +722,8 @@ async function sendDailyReport() {
 
 ⏰ الوقت: ${new Date().toLocaleTimeString()} - ${new Date().toLocaleDateString()}`;
 
-    await client.sendMessage(myWaId, reportMsg);
+    await sendWhatsAppMessage(myWaId, reportMsg);
 }
 
 // بدء التشغيل
-client.initialize();
+startWhatsApp();
