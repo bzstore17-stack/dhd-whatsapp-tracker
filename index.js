@@ -508,23 +508,23 @@ ${storeLinkLine}
             reasonStr.includes('مغلق');
 
         if (isNoAnswerOrTentative && !isStrictlyDelivered && !isReturn && !isOrderSent(trackingCode, `TENTATIVE_${statusStr}`)) {
-            const myWaId = formatWhatsAppNumber(config.my_phone_number);
             const tentativeMsg =
-`📵 *تنبيه محاولة توصيل / الزبون لم يرد!*
+`مرحباً ${customerName} 👋
 
-📦 رقم التتبع: *${trackingCode}*
-📌 الحالة: *${order.status || 'محاولة توصيل'}*
-👤 الزبون: *${customerName}*
-📞 هاتف الزبون: *${customerPhone || 'غير متوفر'}*
+📵 موزع شركة التوصيل *DHD Express* حاول يتصل بيك بخصوص طلبيتك رقم *${trackingCode}* وما قدرش يلحقك!
+
 📍 الولاية/العنوان: ${city}
 💰 المبلغ: ${price} دج
-📝 ملاحظة الموزع: ${order.status_reason || order.cancel_reason || 'الزبون لم يرد على المكالمة'}
 
-اتصل بالزبون ضرك باش يرد على الموزع وما ترجعش روتور!`;
-            if (myWaId) {
-                await sendWhatsAppMessage(myWaId, tentativeMsg);
-                countSent++;
-                console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد/Tentative]: ${trackingCode}`);
+يرجى إبقاء هاتفك قريباً منك والرد على المكالمة (أو إعادة الاتصال بالموزع) باش توصلك طلبيتك في أقرب وقت وما ترجعش للمصدر.
+شكراً لتفهمك 💚`;
+            if (customerPhone) {
+                const waId = formatWhatsAppNumber(customerPhone);
+                if (waId) {
+                    await sendWhatsAppMessage(waId, tentativeMsg);
+                    countSent++;
+                    console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد للزبون]: ${customerName} (${customerPhone}) - ${trackingCode}`);
+                }
             }
             saveSentOrder(trackingCode, `TENTATIVE_${statusStr}`);
         }
