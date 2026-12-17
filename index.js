@@ -25,6 +25,7 @@ let isConnected = false;
 let intervalsStarted = false;
 let lastCheckedMinute = "";
 let cachedOrders = [];
+let cachedFeesText = "";
 
 // ملف لتخزين الطلبيات التي تم إرسال إشعارات لها منعاً للتكرار (مع حفظ في MongoDB)
 const SENT_LOG_FILE = path.join(__dirname, 'sent_orders.json');
@@ -624,7 +625,8 @@ ${storeUrl}
                         ? `معلومات طلبية الزبون: رقم التتبع=${userOrder.tracking || userOrder.reference}, الحالة=${userOrder.status}, السومة=${userOrder.montant || userOrder.total_paid} دج, العنوان=${userOrder.adresse || userOrder.wilaya}.`
                         : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
                     const storeContext = storeUrl ? `رابط المتجر الإلكتروني للطلب: ${storeUrl}.` : '';
-                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. ${storeContext} ${orderContext}`;
+                    const feesContext = cachedFeesText ? `\nجدول أسعار التوصيل الحقيقية من DHD Express (الولاية: سعر المنزل | سعر المكتب Stop Desk):\n${cachedFeesText}` : '';
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. إذا سأل الزبون عن سعر التوصيل ولم يذكر ولايته وبلديته، اطلب منه يذكرلك الولاية والبلدية باش تعطيه السعر بدقة. وإذا ذكر الولاية، أعطيه سعر التوصيل للمنزل وسعر التوصيل للمكتب (Stop Desk) من الجدول التالي بدقة. ${storeContext} ${orderContext} ${feesContext}`;
 
                     let userParts = [{ text: rawText }];
                     if (isAudio) {
@@ -1045,5 +1047,28 @@ async function sendDailyReport() {
     await sendWhatsAppMessage(myWaId, reportMsg);
 }
 
+// 🚚 جلب جدول أسعار التوصيل لكل الولايات من DHD Express
+async function loadDeliveryFees() {
+    if (!config.dhd_api_token) return;
+    try {
+        const headers = { 'Authorization': `Bearer ${config.dhd_api_token}`, 'Accept': 'application/json' };
+        const [feesRes, wilayasRes] = await Promise.all([
+            axios.get('https://platform.dhd-dz.com/api/v1/get/fees', { headers, timeout: 10000 }),
+            axios.get('https://platform.dhd-dz.com/api/v1/get/wilayas', { headers, timeout: 10000 })
+        ]);
+        const feesList = feesRes.data?.livraison || [];
+        const wilayasList = Array.isArray(wilayasRes.data) ? wilayasRes.data : [];
+        const wilayaMap = {};
+        for (const w of wilayasList) wilayaMap[w.wilaya_id] = w.wilaya_name;
+
+        cachedFeesText = feesList
+            .map(f => `${f.wilaya_id}-${wilayaMap[f.wilaya_id] || ''}: منزل ${f.tarif} دج | مكتب ${f.tarif_stopdesk} دج`)
+            .join('\n');
+        console.log(`🚚 ✅ تم تحميل أسعار التوصيل لـ ${feesList.length} ولاية من DHD Express`);
+    } catch (e) {
+        console.error('⚠️ تعذر تحميل أسعار التوصيل:', e.message);
+    }
+}
+
 // بدء التشغيل
-initSentOrdersMongo().then(() => startWhatsApp());
+Promise.all([initSentOrdersMongo(), loadDeliveryFees()]).then(() => startWhatsApp());
