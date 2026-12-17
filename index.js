@@ -130,6 +130,64 @@ async function sendCustomerSMS(phone, text) {
 // 🌐 سيرفر عرض الـ QR + كود الرقم 8 أرقام + نقطة إرسال التحديثات
 const PORT = process.env.PORT || 3000;
 const server = http.createServer((req, res) => {
+    // 🔗 Webhook لماسنجر وإنستغرام (Meta)
+    if (req.url && req.url.startsWith('/webhook')) {
+        const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+        if (req.method === 'GET') {
+            const mode = urlObj.searchParams.get('hub.mode');
+            const token = urlObj.searchParams.get('hub.verify_token');
+            const challenge = urlObj.searchParams.get('hub.challenge');
+            const verifyToken = process.env.META_VERIFY_TOKEN || 'bz_store_verify_2026';
+            if (mode === 'subscribe' && token === verifyToken) {
+                res.writeHead(200, { 'Content-Type': 'text/plain' });
+                return res.end(challenge);
+            }
+            res.writeHead(403);
+            return res.end('Forbidden');
+        }
+        if (req.method === 'POST') {
+            let body = '';
+            req.on('data', chunk => { body += chunk; });
+            req.on('end', async () => {
+                res.writeHead(200, { 'Content-Type': 'text/plain' });
+                res.end('EVENT_RECEIVED');
+                try {
+                    const data = JSON.parse(body);
+                    const pageToken = process.env.META_PAGE_TOKEN || config.meta_page_token;
+                    const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+                    if (!pageToken || !geminiKey || !Array.isArray(data.entry)) return;
+                    for (const entry of data.entry) {
+                        for (const event of (entry.messaging || [])) {
+                            if (event.message && event.message.text && !event.message.is_echo && event.sender?.id) {
+                                const senderId = event.sender.id;
+                                const userText = event.message.text;
+                                const storeUrl = process.env.STORE_URL || config.store_url || '';
+                                const feesContext = cachedFeesText ? `\nأسعار التوصيل DHD Express:\n${cachedFeesText}` : '';
+                                const prompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع DHD Express. رد بالدارجة الجزائرية باختصار ولطف. رابط المتجر: ${storeUrl}. ${feesContext}\n\nرسالة الزبون: ${userText}`;
+                                const aiRes = await axios.post(
+                                    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                                    { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+                                    { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 12000 }
+                                );
+                                const reply = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+                                if (reply) {
+                                    await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                        recipient: { id: senderId },
+                                        message: { text: reply }
+                                    });
+                                    console.log(`💬 ✅ تم الرد على ماسنجر/إنستغرام (${senderId})`);
+                                }
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.error('⚠️ خطأ في Webhook Meta:', e.message);
+                }
+            });
+            return;
+        }
+    }
+
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
 
     if (req.url === '/send-delivery-updates') {
