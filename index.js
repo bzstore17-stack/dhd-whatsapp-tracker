@@ -761,8 +761,31 @@ ${storeUrl}
                             if (history.length > 8) history.splice(0, history.length - 8);
                             global.chatHistory.set(from, history);
 
-                            await sock.sendMessage(from, { text: aiText }, { quoted: msg });
-                            console.log(`🤖 ✨ تم الرد بالذكاء الاصطناعي على الزبون: ${from}`);
+                            const elevenKey = process.env.ELEVENLABS_API_KEY || config.elevenlabs_api_key;
+                            const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID || config.elevenlabs_voice_id;
+                            let sentAsVoice = false;
+                            if (isAudio && elevenKey && elevenVoiceId) {
+                                try {
+                                    const ttsRes = await axios.post(
+                                        `https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`,
+                                        { text: aiText, model_id: 'eleven_multilingual_v2' },
+                                        {
+                                            headers: { 'xi-api-key': elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
+                                            responseType: 'arraybuffer',
+                                            timeout: 15000
+                                        }
+                                    );
+                                    await sock.sendMessage(from, { audio: Buffer.from(ttsRes.data), mimetype: 'audio/mpeg', ptt: true }, { quoted: msg });
+                                    sentAsVoice = true;
+                                    console.log(`🎙️ ✅ تم الرد بفوكال (ElevenLabs) على الزبون: ${from}`);
+                                } catch (ttsErr) {
+                                    console.error('⚠️ تعذر توليد الفوكال:', ttsErr.message);
+                                }
+                            }
+                            if (!sentAsVoice) {
+                                await sock.sendMessage(from, { text: aiText }, { quoted: msg });
+                                console.log(`🤖 ✨ تم الرد بالذكاء الاصطناعي على الزبون: ${from}`);
+                            }
                         }
                     } catch (aiErr) {
                         console.error('⚠️ خطأ في رد الذكاء الاصطناعي:', aiErr.response?.status, JSON.stringify(aiErr.response?.data || aiErr.message));
