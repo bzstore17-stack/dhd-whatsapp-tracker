@@ -3,7 +3,7 @@
   "dhd_api_url": "https://platform.dhd-dz.com/api/v1/get/orders",
   "my_phone_number": "213772744137",
   "admin_phones": ["213772744137"],
-  "traccar_sms_token": "fopvWDqeR12uuftUfkJyJ0:APA91bH3mvfVkx4wXS7U0_J-eqlpSC6c29AmbiWdh1qIN1OivjUVWcpdjqrHVoaHV3uFPTpR7ViPx5HQnY3LBDsbC-C8CVIKrriWN7vgKsBRXT8zO3ybXUA",
+  "traccar_sms_token": "fopvWDqeR12uuftUfkJyJ0:APA91bH3mvfVkx4wXS7U0_J-eqlpSC6c29AmbiWdh1qlN1OivjUVWcpdjqrHVoaHV3uFPTpR7ViPx5HQnY3LBDsbC-C8CVIKrriWN7vgKsBRXT8zO3ybXUA",
   "store_url": "",
   "scheduled_times": ["10:00", "12:00", "14:00", "20:00"]
 }
