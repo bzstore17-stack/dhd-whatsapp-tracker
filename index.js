@@ -585,6 +585,28 @@ async function startWhatsApp() {
                     }
                 }
 
+                // 🌐 الرد التلقائي برابط الموقع إذا سأل الزبون عن السيت ويب
+                const storeUrl = process.env.STORE_URL || config.store_url;
+                const isSiteQuery =
+                    text.includes('سيت') ||
+                    text.includes('موقع') ||
+                    text.includes('رابط') ||
+                    text.includes('site') ||
+                    text.includes('lien') ||
+                    text.includes('link');
+                if (isSiteQuery && storeUrl) {
+                    const siteReply =
+`أهلاً بك! 👋
+
+🛍️ تفضل رابط متجرنا الإلكتروني للطلب مباشرة:
+${storeUrl}
+
+اختر المنتج اللي يعجبك واملأ معلوماتك، والتوصيل متوفر لجميع الولايات عبر DHD Express! 💚`;
+                    await sock.sendMessage(from, { text: siteReply }, { quoted: msg });
+                    console.log(`🌐 ✅ تم إرسال رابط المتجر للزبون: ${from}`);
+                    continue;
+                }
+
                 // 🤖 بوت الذكاء الاصطناعي للرد على الزبائن بالدارجة الجزائرية (مع ذاكرة المحادثة)
                 const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
                 if (geminiKey && rawText.trim().length > 1) {
@@ -599,7 +621,8 @@ async function startWhatsApp() {
                     const orderContext = userOrder
                         ? `معلومات طلبية الزبون: رقم التتبع=${userOrder.tracking || userOrder.reference}, الحالة=${userOrder.status}, السومة=${userOrder.montant || userOrder.total_paid} دج, العنوان=${userOrder.adresse || userOrder.wilaya}.`
                         : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
-                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. ${orderContext}`;
+                    const storeContext = storeUrl ? `رابط المتجر الإلكتروني للطلب: ${storeUrl}.` : '';
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. ${storeContext} ${orderContext}`;
 
                     const contents = [
                         { role: 'user', parts: [{ text: systemPrompt }] },
