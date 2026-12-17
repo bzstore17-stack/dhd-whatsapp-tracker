@@ -85,6 +85,71 @@ const server = http.createServer((req, res) => {
         return;
     }
 
+    if (req.url === '/orders') {
+        const ordersList = cachedOrders || [];
+        let deliveredCount = 0, deliveryCount = 0, retourCount = 0, totalRev = 0;
+        const rowsHtml = ordersList.map(o => {
+            const tr = o.tracking || o.reference || '-';
+            const name = o.client || o.nom_client || '-';
+            const phone = o.phone || o.phone_2 || o.telephone || '-';
+            const city = o.adresse || o.wilaya || o.commune || '-';
+            const price = parseFloat(o.montant || o.total_paid || 0) || 0;
+            const st = String(o.status || '');
+            const stLow = st.toLowerCase();
+            if (o.livred_at || stLow.includes('livré') || stLow.includes('livre')) { deliveredCount++; totalRev += price; }
+            else if (o.is_return === 1 || o.return_id || stLow.includes('retour') || stLow.includes('annul')) { retourCount++; }
+            else { deliveryCount++; }
+            return `<tr><td><b>${tr}</b></td><td>${name}</td><td>${phone}</td><td>${city}</td><td>${price.toLocaleString()} دج</td><td><span class="badge">${st}</span></td></tr>`;
+        }).join('');
+
+        res.end(`
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>لوحة تحكم طلبيات DHD</title>
+                <style>
+                    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+                    h1 { color: #22c55e; text-align: center; }
+                    .stats { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-bottom: 20px; }
+                    .stat { background: #1e293b; padding: 15px 25px; border-radius: 12px; text-align: center; min-width: 140px; }
+                    .stat b { font-size: 24px; display: block; color: #22c55e; }
+                    input { width: 100%; max-width: 400px; padding: 10px 15px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #fff; margin: 0 auto 15px; display: block; }
+                    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 12px; overflow: hidden; }
+                    th, td { padding: 12px; text-align: right; border-bottom: 1px solid #334155; font-size: 14px; }
+                    th { background: #334155; }
+                    .badge { background: #0f172a; padding: 4px 10px; border-radius: 6px; font-size: 12px; }
+                </style>
+            </head>
+            <body>
+                <h1>📦 لوحة تحكم طلبيات DHD Express</h1>
+                <div class="stats">
+                    <div class="stat"><span>إجمالي الطلبيات</span><b>${ordersList.length}</b></div>
+                    <div class="stat"><span>المسلمة (Livré)</span><b>${deliveredCount}</b></div>
+                    <div class="stat"><span>الأرباح</span><b>${totalRev.toLocaleString()} دج</b></div>
+                    <div class="stat"><span>قيد التوصيل</span><b>${deliveryCount}</b></div>
+                    <div class="stat"><span>الروتور</span><b style="color:#ef4444">${retourCount}</b></div>
+                </div>
+                <input type="text" id="q" placeholder="🔍 ابحث برقم التتبع، الاسم، أو الهاتف..." onkeyup="filterTable()">
+                <table id="tbl">
+                    <thead><tr><th>التتبع</th><th>الزبون</th><th>الهاتف</th><th>الولاية/العنوان</th><th>السومة</th><th>الحالة</th></tr></thead>
+                    <tbody>${rowsHtml || '<tr><td colspan="6" style="text-align:center">لا توجد طلبيات حالياً</td></tr>'}</tbody>
+                </table>
+                <script>
+                    function filterTable() {
+                        const q = document.getElementById('q').value.toLowerCase();
+                        for (const r of document.querySelectorAll('#tbl tbody tr')) {
+                            r.style.display = r.innerText.toLowerCase().includes(q) ? '' : 'none';
+                        }
+                    }
+                </script>
+            </body>
+            </html>
+        `);
+        return;
+    }
+
     if (currentPairingCode || currentQrDataUrl) {
         res.end(`
             <!DOCTYPE html>
