@@ -570,9 +570,12 @@ async function startWhatsApp() {
                     }
                 }
 
-                // 🤖 بوت الذكاء الاصطناعي للرد على الزبائن بالدارجة الجزائرية
+                // 🤖 بوت الذكاء الاصطناعي للرد على الزبائن بالدارجة الجزائرية (مع ذاكرة المحادثة)
                 const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
                 if (geminiKey && rawText.trim().length > 1) {
+                    if (!global.chatHistory) global.chatHistory = new Map();
+                    const history = global.chatHistory.get(from) || [];
+
                     const userOrder = cachedOrders.find(o => {
                         const p = String(o.phone || o.phone_2 || o.telephone || o.telephone_2 || '');
                         const formatted = formatWhatsAppNumber(p);
@@ -581,11 +584,19 @@ async function startWhatsApp() {
                     const orderContext = userOrder
                         ? `معلومات طلبية الزبون: رقم التتبع=${userOrder.tracking || userOrder.reference}, الحالة=${userOrder.status}, السومة=${userOrder.montant || userOrder.total_paid} دج, العنوان=${userOrder.adresse || userOrder.wilaya}.`
                         : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
-                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري يتعامل مع شركة التوصيل DHD Express. رد على الزبون بلطف واحترافية بالدارجة الجزائرية المختصرة. ${orderContext}`;
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. ${orderContext}`;
+
+                    const contents = [
+                        { role: 'user', parts: [{ text: systemPrompt }] },
+                        { role: 'model', parts: [{ text: 'فهمت، راني واجد نعاون الزبون بدقة.' }] },
+                        ...history,
+                        { role: 'user', parts: [{ text: rawText }] }
+                    ];
+
                     try {
                         const aiRes = await axios.post(
                             `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
-                            { contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nرسالة الزبون: ${rawText}` }] }] },
+                            { contents },
                             {
                                 headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
                                 timeout: 12000
@@ -593,6 +604,11 @@ async function startWhatsApp() {
                         );
                         const aiText = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
                         if (aiText) {
+                            history.push({ role: 'user', parts: [{ text: rawText }] });
+                            history.push({ role: 'model', parts: [{ text: aiText }] });
+                            if (history.length > 8) history.splice(0, history.length - 8);
+                            global.chatHistory.set(from, history);
+
                             await sock.sendMessage(from, { text: aiText }, { quoted: msg });
                             console.log(`🤖 ✨ تم الرد بالذكاء الاصطناعي على الزبون: ${from}`);
                         }
