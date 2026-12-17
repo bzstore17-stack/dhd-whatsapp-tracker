@@ -150,6 +150,38 @@ const server = http.createServer((req, res) => {
         return;
     }
 
+    if (req.url === '/stock') {
+        const stock = getStockSummary(cachedOrders || []);
+        const rows = Object.entries(stock).map(([name, s]) =>
+            `<tr><td><b>${name}</b></td><td style="color:#22c55e">${s.sold}</td><td style="color:#38bdf8">${s.inDelivery}</td><td style="color:#ef4444">${s.returned}</td></tr>`
+        ).join('');
+        res.end(`
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>تتبع المخزون (Stock) - DHD</title>
+                <style>
+                    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+                    h1 { color: #22c55e; text-align: center; }
+                    table { width: 100%; max-width: 800px; margin: 20px auto; border-collapse: collapse; background: #1e293b; border-radius: 12px; overflow: hidden; }
+                    th, td { padding: 14px; text-align: right; border-bottom: 1px solid #334155; font-size: 15px; }
+                    th { background: #334155; }
+                </style>
+            </head>
+            <body>
+                <h1>📦 تتبع المخزون (Stock)</h1>
+                <table>
+                    <thead><tr><th>المنتج</th><th>تباعت (Livré)</th><th>قيد التوصيل</th><th>رجعت (Retour)</th></tr></thead>
+                    <tbody>${rows || '<tr><td colspan="4" style="text-align:center">لا توجد بيانات حالياً</td></tr>'}</tbody>
+                </table>
+            </body>
+            </html>
+        `);
+        return;
+    }
+
     if (currentPairingCode || currentQrDataUrl) {
         res.end(`
             <!DOCTYPE html>
@@ -405,6 +437,21 @@ async function startWhatsApp() {
                     continue;
                 }
 
+                if ((text === 'ستوك' || text === 'stock' || text === 'المخزون') && (msg.key.fromMe || senderPhone === ownerPhone)) {
+                    const stock = getStockSummary(cachedOrders || []);
+                    const entries = Object.entries(stock);
+                    if (entries.length === 0) {
+                        await sendWhatsAppMessage(from, '📦 لا توجد بيانات منتجات متوفرة حالياً.');
+                    } else {
+                        let stockMsg = '📦 *تقرير المخزون (Stock):*\n\n';
+                        for (const [name, s] of entries) {
+                            stockMsg += `🔹 *${name}*\n   ✔️ تباعت: *${s.sold}* | 🚗 في الطريق: *${s.inDelivery}* | 🚨 رجعت: *${s.returned}*\n\n`;
+                        }
+                        await sendWhatsAppMessage(from, stockMsg.trim());
+                    }
+                    continue;
+                }
+
                 // 🔍 بحث سريع عن طلبية برقم التتبع أو الهاتف (لصاحب المتجر)
                 if ((msg.key.fromMe || senderPhone === ownerPhone) && cachedOrders.length > 0) {
                     const cleanQuery = text.replace(/\s+/g, '');
@@ -487,6 +534,36 @@ async function startWhatsApp() {
             }
         }
     });
+}
+
+// 📦 حساب ملخص المخزون (الكميات المباعة والمرتجعة وقيد التوصيل لكل منتج)
+function getStockSummary(orders) {
+    const summary = {};
+    for (const order of orders) {
+        const stLow = String(order.status || '').toLowerCase();
+        const isDelivered = order.current_sub_state === 5 || !!order.livred_at || stLow.includes('livré') || stLow.includes('livre');
+        const isReturn = order.is_return === 1 || !!order.return_id || stLow.includes('retour') || stLow.includes('annul');
+
+        let items = [];
+        if (Array.isArray(order.order_products) && order.order_products.length > 0) {
+            items = order.order_products.map(p => ({
+                name: p.product_name || p.name || p.reference || 'منتج',
+                qty: parseInt(p.quantity || p.qte || 1, 10) || 1
+            }));
+        } else if (typeof order.products === 'string' && order.products.trim()) {
+            items = [{ name: order.products.trim(), qty: 1 }];
+        } else {
+            items = [{ name: 'منتج غير محدد', qty: 1 }];
+        }
+
+        for (const item of items) {
+            if (!summary[item.name]) summary[item.name] = { sold: 0, inDelivery: 0, returned: 0 };
+            if (isDelivered) summary[item.name].sold += item.qty;
+            else if (isReturn) summary[item.name].returned += item.qty;
+            else summary[item.name].inDelivery += item.qty;
+        }
+    }
+    return summary;
 }
 
 // ✅ دالة جلب الطلبيات من DHD API
