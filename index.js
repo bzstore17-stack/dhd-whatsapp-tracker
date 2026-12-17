@@ -188,6 +188,44 @@ const server = http.createServer((req, res) => {
         }
     }
 
+    if (req.url === '/reply-old-messenger') {
+        (async () => {
+            const pageToken = process.env.META_PAGE_TOKEN || config.meta_page_token;
+            const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+            if (!pageToken || !geminiKey) return res.end('❌ ناقص META_PAGE_TOKEN أو GEMINI_API_KEY');
+            const convRes = await axios.get(`https://graph.facebook.com/v21.0/me/conversations?fields=participants,messages.limit(3){message,from}&access_token=${encodeURIComponent(pageToken)}`);
+            const meRes = await axios.get(`https://graph.facebook.com/v21.0/me?fields=id&access_token=${encodeURIComponent(pageToken)}`);
+            const pageId = meRes.data?.id;
+            let replied = 0;
+            for (const conv of (convRes.data?.data || [])) {
+                const lastMsg = conv.messages?.data?.[0];
+                if (!lastMsg || !lastMsg.message || lastMsg.from?.id === pageId) continue;
+                const senderId = lastMsg.from?.id;
+                const storeUrl = process.env.STORE_URL || config.store_url || '';
+                const feesContext = cachedFeesText ? `\nأسعار التوصيل DHD Express:\n${cachedFeesText}` : '';
+                const prompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (BZ Store) يتعامل مع DHD Express. رد بالدارجة الجزائرية باختصار ولطف. رابط المتجر: ${storeUrl}. ${feesContext}\n\nرسالة الزبون: ${lastMsg.message}`;
+                const aiRes = await axios.post(
+                    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                    { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+                    { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 12000 }
+                );
+                const reply = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+                if (reply && senderId) {
+                    await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                        recipient: { id: senderId },
+                        message: { text: reply }
+                    });
+                    replied++;
+                }
+            }
+            res.end(`✅ تم الرد على ${replied} محادثة قديمة في ماسنجر.`);
+        })().catch(err => {
+            console.error('❌ خطأ في الرد على الرسائل القديمة:', err.response?.data || err.message);
+            res.end('❌ فشل: ' + (err.response?.data?.error?.message || err.message));
+        });
+        return;
+    }
+
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
 
     if (req.url === '/send-delivery-updates') {
