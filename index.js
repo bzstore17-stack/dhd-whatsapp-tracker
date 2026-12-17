@@ -93,6 +93,24 @@ async function sendToAdmins(text) {
     }
 }
 
+async function sendCustomerSMS(phone, text) {
+    const token = process.env.TRACCAR_SMS_TOKEN || config.traccar_sms_token;
+    if (!token || !phone) return;
+    let clean = String(phone).replace(/\D/g, '');
+    if (clean.startsWith('0')) clean = '+213' + clean.substring(1);
+    else if (!clean.startsWith('213')) clean = '+213' + clean;
+    else clean = '+' + clean;
+    try {
+        await axios.post('https://www.traccar.org/sms/', { to: clean, message: text }, {
+            headers: { 'Authorization': token, 'Content-Type': 'application/json' },
+            timeout: 10000
+        });
+        console.log(`📩 ✅ تم إرسال SMS إلى ${clean}`);
+    } catch (e) {
+        console.error(`⚠️ تعذر إرسال SMS إلى ${clean}:`, e.message);
+    }
+}
+
 // 🌐 سيرفر عرض الـ QR + كود الرقم 8 أرقام + نقطة إرسال التحديثات
 const PORT = process.env.PORT || 3000;
 const server = http.createServer((req, res) => {
@@ -830,6 +848,7 @@ ${driverPhoneLine}📍 الولاية/المدينة: ${city}
             if (customerPhone) {
                 const waId = formatWhatsAppNumber(customerPhone);
                 if (waId) { await sendWhatsAppMessage(waId, customerMsg); countSent++; }
+                await sendCustomerSMS(customerPhone, `DHD Express: طلبيتك رقم ${trackingCode} على قيد التوصيل (${price} دج). يرجى إبقاء هاتفك قريباً للرد على الموزع.`);
                 console.log(`🚗 ✅ تم إرسال [توصيل منزلي]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
             }
             saveSentOrder(trackingCode, 'HOME');
