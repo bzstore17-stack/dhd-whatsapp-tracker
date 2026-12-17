@@ -566,6 +566,35 @@ async function startWhatsApp() {
 
                         await sock.sendMessage(from, { text: replyMsg }, { quoted: msg });
                         console.log(`🤖 💬 تم الرد الآلي التلقائي على الزبون: ${from}`);
+                        continue;
+                    }
+                }
+
+                // 🤖 بوت الذكاء الاصطناعي للرد على الزبائن بالدارجة الجزائرية
+                const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+                if (geminiKey && rawText.trim().length > 1) {
+                    const userOrder = cachedOrders.find(o => {
+                        const p = String(o.phone || o.phone_2 || o.telephone || o.telephone_2 || '');
+                        const formatted = formatWhatsAppNumber(p);
+                        return formatted && formatted.split('@')[0] === senderPhone;
+                    });
+                    const orderContext = userOrder
+                        ? `معلومات طلبية الزبون: رقم التتبع=${userOrder.tracking || userOrder.reference}, الحالة=${userOrder.status}, السومة=${userOrder.montant || userOrder.total_paid} دج, العنوان=${userOrder.adresse || userOrder.wilaya}.`
+                        : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري يتعامل مع شركة التوصيل DHD Express. رد على الزبون بلطف واحترافية بالدارجة الجزائرية المختصرة. ${orderContext}`;
+                    try {
+                        const aiRes = await axios.post(
+                            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+                            { contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nرسالة الزبون: ${rawText}` }] }] },
+                            { timeout: 12000 }
+                        );
+                        const aiText = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+                        if (aiText) {
+                            await sock.sendMessage(from, { text: aiText }, { quoted: msg });
+                            console.log(`🤖 ✨ تم الرد بالذكاء الاصطناعي على الزبون: ${from}`);
+                        }
+                    } catch (aiErr) {
+                        console.error('⚠️ خطأ في رد الذكاء الاصطناعي:', aiErr.message);
                     }
                 }
             } catch (e) {
