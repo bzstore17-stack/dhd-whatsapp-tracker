@@ -62,14 +62,24 @@ function formatWhatsAppNumber(phone) {
     return clean ? `${clean}@s.whatsapp.net` : null;
 }
 
-function extractSenderPhone(msg) {
+async function extractSenderPhone(msg) {
     const candidates = [msg.key?.remoteJidAlt, msg.key?.participant, msg.key?.remoteJid];
     for (const c of candidates) {
         if (!c || c.endsWith('@g.us') || c.endsWith('@lid')) continue;
         const digits = String(c).split('@')[0].split(':')[0];
         if (/^\d{8,15}$/.test(digits)) return digits;
     }
-    return String(msg.key?.remoteJid || '').split('@')[0].split(':')[0];
+    const rj = String(msg.key?.remoteJid || '');
+    if (rj.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const pn = await sock.signalRepository.lidMapping.getPNForLID(rj);
+            if (pn) {
+                const digits = String(pn).split('@')[0].split(':')[0].replace(/\D/g, '');
+                if (digits.length >= 8) return digits;
+            }
+        } catch (e) {}
+    }
+    return rj.split('@')[0].split(':')[0];
 }
 
 async function sendWhatsAppMessage(jid, text) {
@@ -1147,7 +1157,7 @@ async function startWhatsApp() {
                     msg.message.extendedTextMessage?.text ||
                     '';
                 const text = rawText.toLowerCase().trim();
-                const senderPhone = extractSenderPhone(msg);
+                const senderPhone = await extractSenderPhone(msg);
                 const senderNorm = db.normalizePhoneDigits(senderPhone);
                 const adminNumbers = getAdminPhones().map((p) => db.normalizePhoneDigits(p)).filter(Boolean);
                 const isAdmin = Boolean(msg.key.fromMe || adminNumbers.includes(senderNorm));
@@ -1243,11 +1253,14 @@ async function startWhatsApp() {
                 // ===== ✅ رد الزبون على تأكيد طلبية Shopify =====
                 if (rawText.trim()) {
                     const shOrders = await db.list('shopify_orders');
-                    const pendingOrder = shOrders.find((o) =>
+                    let pendingOrder = shOrders.find((o) =>
                         o.confirmationStatus === 'pending_confirmation' &&
                         db.normalizePhoneDigits(o.phone) === senderNorm &&
                         senderNorm !== ''
                     );
+                    if (!pendingOrder && shOrders.some((o) => o.confirmationStatus === 'pending_confirmation')) {
+                        console.log(`🔎 لم يتم مطابقة طلبية منتظرة مع senderNorm="${senderNorm}" (from=${from})`);
+                    }
                     if (pendingOrder) {
                         const decision = await detectOrderConfirmationIntent(rawText, pendingOrder, geminiKey);
                         if (decision.intent === 'confirm') {
