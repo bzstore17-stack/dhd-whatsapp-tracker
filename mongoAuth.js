@@ -1,11 +1,15 @@
 const { MongoClient } = require('mongodb');
 
-async function useMongoDBAuthState(mongoUri, dbName = 'dhd_whatsapp') {
+async function useMongoDBAuthState(mongoUri, dbName = 'dhd_whatsapp', existingDb = null) {
     const { initAuthCreds, BufferJSON, proto } = await import('@whiskeysockets/baileys');
 
-    const client = new MongoClient(mongoUri);
-    await client.connect();
-    const collection = client.db(dbName).collection('baileys_auth');
+    let db = existingDb;
+    if (!db) {
+        const client = new MongoClient(mongoUri);
+        await client.connect();
+        db = client.db(dbName);
+    }
+    const collection = db.collection('baileys_auth');
 
     const writeData = async (data, id) => {
         const serialized = JSON.stringify(data, BufferJSON.replacer);

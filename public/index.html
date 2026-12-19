@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BZ STORE — نظام إدارة وتتبع الطلبيات والمحاسبة</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- شاشة الدخول (تظهر فقط إذا تم تفعيل كلمة سر لوحة التحكم) -->
+  <div id="loginScreen" class="login-screen" style="display:none">
+    <form id="loginForm" class="login-card">
+      <div class="brand-mark" style="margin:0 auto;width:58px;height:58px;font-size:22px;">BZ</div>
+      <h2 style="margin:0">تسجيل الدخول — BZ STORE</h2>
+      <p class="text-muted" style="margin:0;font-size:13px">أدخل كلمة سر لوحة التحكم للمتابعة</p>
+      <input id="loginPassword" type="password" class="input" placeholder="كلمة السر / PIN" required autocomplete="current-password">
+      <button type="submit" class="btn btn-primary" style="width:100%">دخول</button>
+      <div id="loginError" class="text-red" style="font-size:13px"></div>
+    </form>
+  </div>
+
+  <div class="app-shell">
+    <!-- القائمة الجانبية -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">BZ</div>
+        <div class="brand-text">
+          <h1>BZ STORE</h1>
+          <span>التتبع • المحاسبة • المخزون</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="التنقل الرئيسي">
+        <button class="nav-btn active" data-view="overview"><span class="nav-icon">📊</span> نظرة عامة</button>
+        <button class="nav-btn" data-view="orders"><span class="nav-icon">📦</span> الطلبيات والتأكيد <span id="badgePending" class="nav-badge" style="display:none">0</span></button>
+        <button class="nav-btn" data-view="inventory"><span class="nav-icon">🏪</span> المخزون في المحل <span id="badgeLowStock" class="nav-badge" style="display:none;background:var(--danger);color:#fff">0</span></button>
+        <button class="nav-btn" data-view="finance"><span class="nav-icon">💰</span> الحساب المالي</button>
+        <button class="nav-btn" data-view="agents"><span class="nav-icon">🤖</span> الموظفين الذكيين</button>
+        <button class="nav-btn" data-view="settings"><span class="nav-icon">⚙️</span> الربط والإعدادات</button>
+      </nav>
+
+      <div class="sidebar-status" id="sidebarStatus">
+        <div class="status-row"><span><i id="stWaDot" class="dot"></i> واتساب</span><b id="stWaTxt">...</b></div>
+        <div class="status-row"><span><i id="stDbDot" class="dot"></i> قاعدة البيانات</span><b id="stDbTxt">...</b></div>
+        <div class="status-row"><span><i id="stDhdDot" class="dot"></i> DHD API</span><b id="stDhdTxt">...</b></div>
+        <a id="qrLinkSidebar" href="/qr" class="btn btn-sm btn-warn" style="display:none;margin-top:4px;text-align:center">🔑 ربط واتساب (QR)</a>
+      </div>
+    </aside>
+
+    <!-- المحتوى الرئيسي -->
+    <main class="main">
+      <div id="waDisconnectedBanner" class="alert-banner danger" style="display:none">
+        <span>⚠️ <b>الواتساب غير متصل حالياً!</b> لن تصل رسائل التأكيد والتتبع حتى تعاود الربط.</span>
+        <a href="/qr" class="btn btn-sm btn-primary">ربط الواتساب (QR)</a>
+      </div>
+      <div id="lowStockBanner" class="alert-banner" style="display:none"></div>
+      <div id="securityBanner" class="alert-banner" style="display:none">
+        <span>🔒 <b>تنبيه أمان:</b> لوحة التحكم مفتوحة بدون كلمة سر. يُنصح بتعيين كلمة سر من صفحة الإعدادات لحماية أرقام الزبائن.</span>
+        <button class="btn btn-sm" onclick="switchView('settings')">فتح الإعدادات</button>
+      </div>
+
+      <!-- ===== 1. نظرة عامة ===== -->
+      <section id="view-overview" class="view active">
+        <div class="topbar">
+          <div>
+            <h2>📊 نظرة عامة على المتجر</h2>
+            <p id="overviewUpdated">جاري تحميل البيانات...</p>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn btn-info" onclick="openNewOrderModal()">+ طلبية يدوية / تجريبية</button>
+            <button class="btn" onclick="syncDhdNow(this)">🔄 تحديث DHD</button>
+            <a class="btn btn-primary" href="/api/export.csv">📥 تصدير Excel</a>
+          </div>
+        </div>
+
+        <div id="overviewKpis" class="kpi-grid"></div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>🔄 مسار الطلبيات (Shopify ← WhatsApp ← DHD ← تسليم)</h3>
+            <button class="btn btn-sm" onclick="switchView('orders')">عرض الكل ←</button>
+          </div>
+          <div id="pipelineBox" class="pipeline"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>💵 توزيع الأموال (دج)</h3>
+              <button class="btn btn-sm" onclick="switchView('finance')">تفاصيل الحساب ←</button>
+            </div>
+            <div id="overviewChart" class="bar-chart"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>🚨 تنبيهات عاجلة وإجراءات فورية</h3>
+              <button class="btn btn-sm" onclick="switchView('agents')">اسأل الموظفين الذكيين ←</button>
+            </div>
+            <div id="urgentAlertsBox"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 2. الطلبيات والتأكيد ===== -->
+      <section id="view-orders" class="view">
+        <div class="topbar">
+          <div>
+            <h2>📦 الطلبيات والتأكيد التلقائي</h2>
+            <p>شوبيفاي ← تأكيد واتساب (1 للتأكيد / 2 للإلغاء) ← إرسال تلقائي لـ DHD ← تتبع كامل</p>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn btn-primary" onclick="openNewOrderModal()">+ طلبية جديدة / تجربة</button>
+            <button class="btn" onclick="syncDhdNow(this)">🔄 مزامنة DHD</button>
+            <a class="btn btn-info" href="/api/export.csv">📥 CSV</a>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>🛒 طلبيات Shopify ووارد التأكيد (<span id="shopifyCount">0</span>)</h3>
+          </div>
+          <div id="shopifyFilterChips" class="chip-group">
+            <button class="chip active" data-sh-filter="all">الكل</button>
+            <button class="chip" data-sh-filter="pending_confirmation">بانتظار تأكيد واتساب</button>
+            <button class="chip" data-sh-filter="sent_to_dhd">مؤكدة ومبعوثة لـ DHD</button>
+            <button class="chip" data-sh-filter="dhd_error">خطأ في DHD</button>
+            <button class="chip" data-sh-filter="cancelled">ملغاة</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>الرقم</th>
+                  <th>الزبون والهاتف</th>
+                  <th>الولاية / البلدية</th>
+                  <th>المنتجات</th>
+                  <th>المبلغ</th>
+                  <th>الحالة</th>
+                  <th>رقم تتبع DHD</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="shopifyOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>🚚 كل طلبيات DHD Express (<span id="dhdCount">0</span>)</h3>
+            <input id="dhdSearch" type="search" class="input search-input" style="max-width:320px" placeholder="🔍 بحث بالتتبع، الاسم، الهاتف، الولاية...">
+          </div>
+          <div id="dhdFilterChips" class="chip-group">
+            <button class="chip active" data-dhd-filter="all">الكل</button>
+            <button class="chip" data-dhd-filter="to_wilaya">إلى الولاية</button>
+            <button class="chip" data-dhd-filter="at_hub">في المركز / المكتب</button>
+            <button class="chip" data-dhd-filter="in_delivery">قيد التوصيل</button>
+            <button class="chip" data-dhd-filter="tentative">محاولة / لم يرد</button>
+            <button class="chip" data-dhd-filter="postponed">مؤجلة</button>
+            <button class="chip" data-dhd-filter="delivered">تم التسليم</button>
+            <button class="chip" data-dhd-filter="returned">روتور / ملغاة</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>التتبع</th>
+                  <th>الزبون</th>
+                  <th>الهاتف</th>
+                  <th>الولاية / العنوان</th>
+                  <th>المبلغ</th>
+                  <th>الحالة</th>
+                  <th>ملاحظة / سبب</th>
+                </tr>
+              </thead>
+              <tbody id="dhdOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 3. المخزون في المحل ===== -->
+      <section id="view-inventory" class="view">
+        <div class="topbar">
+          <div>
+            <h2>🏪 المخزون في المحل</h2>
+            <p>يتنقص أوتوماتيكياً عند تأكيد وإرسال الطلبية لـ DHD، ويرجع تلقائياً عند الروتور</p>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn btn-primary" onclick="openProductModal()">+ إضافة منتج للمحل</button>
+          </div>
+        </div>
+
+        <div id="invKpis" class="kpi-grid"></div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>📦 قائمة المنتجات في المحل</h3>
+            <input id="invSearch" type="search" class="input" style="max-width:260px" placeholder="🔍 ابحث عن منتج...">
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>المنتج</th>
+                  <th>SKU</th>
+                  <th>سعر الشراء</th>
+                  <th>سعر البيع</th>
+                  <th>الربح/قطعة</th>
+                  <th>الكمية المتاحة</th>
+                  <th>قيمة التكلفة</th>
+                  <th>الحالة</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="inventoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>📝 سجل حركة المخزون (آخر 50 حركة)</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>التاريخ</th>
+                  <th>المنتج</th>
+                  <th>نوع الحركة</th>
+                  <th>الكمية</th>
+                  <th>المرجع / ملاحظة</th>
+                </tr>
+              </thead>
+              <tbody id="movementsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 4. الحساب المالي والمحاسبة ===== -->
+      <section id="view-finance" class="view">
+        <div class="topbar">
+          <div>
+            <h2>💰 الحساب التجاري والمالي</h2>
+            <p>صافي الربح الحقيقي، أموالك عند DHD، المصاريف، رأس المال، وأداء كل ولاية</p>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn btn-danger" onclick="openExpenseModal()">+ تسجيل مصروف</button>
+            <button class="btn btn-primary" onclick="openCapitalModal()">+ حركة صندوق / رأس مال</button>
+          </div>
+        </div>
+
+        <div id="finKpis" class="kpi-grid"></div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>📑 قائمة الأرباح والخسائر (P&L)</h3></div>
+            <div id="pnlBox"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h3>📂 تفصيل المصاريف حسب الفئة</h3></div>
+            <div id="expenseCatChart" class="bar-chart"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>💸 سجل المصاريف والمشتريات</h3>
+              <button class="btn btn-sm" onclick="openExpenseModal()">+ إضافة</button>
+            </div>
+            <div class="table-wrap">
+              <table style="min-width:460px">
+                <thead><tr><th>التاريخ</th><th>البيان</th><th>الفئة</th><th>المبلغ</th><th></th></tr></thead>
+                <tbody id="expensesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>🏦 حركة الصندوق ورأس المال</h3>
+              <button class="btn btn-sm" onclick="openCapitalModal()">+ إضافة</button>
+            </div>
+            <div class="table-wrap">
+              <table style="min-width:460px">
+                <thead><tr><th>التاريخ</th><th>النوع</th><th>الملاحظة</th><th>المبلغ</th><th></th></tr></thead>
+                <tbody id="capitalBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h3>🏙️ ربحية وأداء الولايات</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>الولاية</th><th>الكل</th><th>مسلّمة</th><th>قيد التوصيل</th><th>روتور/ملغاة</th><th>نسبة النجاح</th><th>المبيعات</th></tr>
+              </thead>
+              <tbody id="wilayaBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 5. الموظفين الذكيين ===== -->
+      <section id="view-agents" class="view">
+        <div class="topbar">
+          <div>
+            <h2>🤖 الموظفين الذكيين (AI Employees)</h2>
+            <p>يعتمدان مباشرة على بياناتك الحقيقية في المتجر، المخزون، الحساب المالي، وDHD Express</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- موظف المحاسبة -->
+          <div class="agent-card">
+            <div class="agent-head">
+              <div class="agent-avatar">🧑‍💼</div>
+              <div>
+                <h3>موظف المحاسبة</h3>
+                <span>يحسب الأرباح، المصاريف، الصندوق، وتكلفة المخزون</span>
+              </div>
+            </div>
+            <div class="agent-prompts">
+              <button class="chip" onclick="sendAgentMsg('accounting','اعطيني ملخص مالي شامل للحالة التجارية والمخزون')">ملخص مالي شامل</button>
+              <button class="chip" onclick="sendAgentMsg('accounting','شحال صافي ربحي الحقيقي وشحال عندي عند DHD؟')">صافي الربح</button>
+              <button class="chip" onclick="sendAgentMsg('accounting','وين راهي تضيع دراهمي وكيفاش نحسن الربح؟')">تحليل المصاريف</button>
+              <button class="chip" onclick="sendAgentMsg('accounting','واش هي المنتجات اللي قريبة تنفد في المحل؟')">تنبيهات المخزون</button>
+            </div>
+            <div id="accountingChat" class="agent-messages">
+              <div class="msg bot">أهلاً بيك! أنا موظف المحاسبة في BZ STORE. سقسيني على الأرباح، المصاريف، أموالك عند DHD، أو قيمة المخزون وراح نجاوبك بالأرقام الحقيقية. 📊</div>
+            </div>
+            <form class="agent-input-bar" onsubmit="event.preventDefault();sendAgentMsg('accounting')">
+              <input id="accountingInput" class="input" placeholder="اسأل موظف المحاسبة..." autocomplete="off">
+              <button type="submit" class="btn btn-primary">إرسال</button>
+            </form>
+          </div>
+
+          <!-- موظف تتبع الطلبيات -->
+          <div class="agent-card">
+            <div class="agent-head">
+              <div class="agent-avatar blue">📦</div>
+              <div>
+                <h3>موظف تتبع الطلبيات</h3>
+                <span>يراقب التأكيدات، التوصيل، الروتور، والطلبيات المعلقة</span>
+              </div>
+            </div>
+            <div class="agent-prompts">
+              <button class="chip" onclick="sendAgentMsg('tracking','اعطيني تقرير تتبع شامل وقولي شكون لازمني نعيطلو ضرك')">مين نعيطلو ضرك؟</button>
+              <button class="chip" onclick="sendAgentMsg('tracking','واش هي طلبيات شوبيفاي اللي مازال ما تأكدتش؟')">طلبيات غير مؤكدة</button>
+              <button class="chip" onclick="sendAgentMsg('tracking','واش هي أكثر ولاية فيها روتور وكيفاش نقصو؟')">تحليل الروتور</button>
+              <button class="chip" onclick="sendAgentMsg('tracking','هل كاين طلبيات معلقة أكثر من 48 ساعة؟')">معلقة +48س</button>
+            </div>
+            <div id="trackingChat" class="agent-messages">
+              <div class="msg bot">أهلاً بيك! أنا موظف تتبع الطلبيات. نتابع معاك كل طلبية من لحظة وصولها من شوبيفاي، لتأكيد الواتساب، لإرسالها لـ DHD حتى توصل للزبون. 🚚</div>
+            </div>
+            <form class="agent-input-bar" onsubmit="event.preventDefault();sendAgentMsg('tracking')">
+              <input id="trackingInput" class="input" placeholder="اسأل موظف تتبع الطلبيات..." autocomplete="off">
+              <button type="submit" class="btn btn-primary">إرسال</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 6. الإعدادات والربط ===== -->
+      <section id="view-settings" class="view">
+        <div class="topbar">
+          <div>
+            <h2>⚙️ الربط والإعدادات</h2>
+            <p>ربط شوبيفاي بواتساب وDHD Express، وحالة كل الخدمات</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>🔗 روابط الـ Webhook (انسخها في Shopify وMeta)</h3></div>
+            <div class="field" style="margin-bottom:14px">
+              <label>1. رابط Webhook في Shopify (الحدث: <code>orders/create</code> — صيغة JSON)</label>
+              <div class="copy-box">
+                <code id="shopifyWebhookUrl">...</code>
+                <button type="button" class="btn btn-sm" onclick="copyText('shopifyWebhookUrl')">نسخ</button>
+              </div>
+              <span class="text-muted" style="font-size:12px">في Shopify: Settings ← Notifications ← Webhooks ← Create webhook ← Order creation</span>
+            </div>
+
+            <div class="field" style="margin-bottom:14px">
+              <label>2. رابط Webhook في Meta (Messenger / Instagram)</label>
+              <div class="copy-box">
+                <code id="metaWebhookUrl">...</code>
+                <button type="button" class="btn btn-sm" onclick="copyText('metaWebhookUrl')">نسخ</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>3. رابط صفحة ربط واتساب (QR Code)</label>
+              <div class="copy-box">
+                <code id="qrPageUrl">...</code>
+                <a href="/qr" class="btn btn-sm btn-primary">فتح</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h3>🟢 حالة الخدمات المتصلة</h3></div>
+            <div id="integrationsStatus"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h3>🛠️ إعدادات المتجر والأتمتة</h3></div>
+          <form id="settingsForm">
+            <div class="form-grid">
+              <div class="field">
+                <label>اسم المتجر (يظهر في رسائل التأكيد وDHD)</label>
+                <input id="setStoreName" class="input" placeholder="BZ STORE">
+              </div>
+              <div class="field">
+                <label>رابط المتجر (Shopify)</label>
+                <input id="setStoreUrl" class="input" placeholder="https://..." dir="ltr">
+              </div>
+              <div class="field">
+                <label>أرقام الأدمن (مفصولة بفاصلة، مثال: 213772744137)</label>
+                <input id="setAdminPhones" class="input" placeholder="213772744137" dir="ltr">
+              </div>
+              <div class="field">
+                <label>حد التنبيه لانخفاض المخزون</label>
+                <input id="setLowStock" type="number" min="0" class="input" value="5">
+              </div>
+              <div class="field">
+                <label>سعر توصيل افتراضي (دج)</label>
+                <input id="setDefaultFee" type="number" min="0" class="input" value="600">
+              </div>
+              <div class="field">
+                <label>كلمة سر لوحة التحكم (اختياري — اتركه فارغاً لعدم التغيير)</label>
+                <input id="setPin" type="password" class="input" placeholder="••••••••">
+              </div>
+            </div>
+
+            <div style="margin:14px 0">
+              <label class="toggle-row">
+                <div>
+                  <b>إرسال رسالة تأكيد واتساب تلقائياً عند وصول طلبية شوبيفاي</b>
+                  <div class="text-muted" style="font-size:12px">الزبون يجاوب 1 للتأكيد أو 2 للإلغاء</div>
+                </div>
+                <input id="setAutoConfirm" type="checkbox">
+              </label>
+              <label class="toggle-row">
+                <div>
+                  <b>تسجيل الطلبية تلقائياً في DHD Express فور تأكيدها في الواتساب</b>
+                  <div class="text-muted" style="font-size:12px">ينشئ الطرد في DHD ويخصم الكمية من مخزون المحل تلقائياً</div>
+                </div>
+                <input id="setAutoDhd" type="checkbox">
+              </label>
+            </div>
+
+            <div style="display:flex;gap:10px;justify-content:flex-end">
+              <button type="submit" class="btn btn-primary">💾 حفظ الإعدادات</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h3>🚫 قائمة أصحاب الروتور المتكرر (Blacklist)</h3></div>
+          <div class="table-wrap">
+            <table style="min-width:460px">
+              <thead><tr><th>رقم الهاتف</th><th>عدد مرات الروتور</th><th>آخر تتبع</th><th>آخر سبب</th><th></th></tr></thead>
+              <tbody id="blacklistBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- شريط التنقل السفلي للموبايل -->
+  <nav class="mobile-nav" aria-label="تنقل الهاتف">
+    <button class="active" data-view="overview"><span>📊</span> الرئيسية</button>
+    <button data-view="orders"><span>📦</span> الطلبيات</button>
+    <button data-view="inventory"><span>🏪</span> المخزون</button>
+    <button data-view="finance"><span>💰</span> المالية</button>
+    <button data-view="agents"><span>🤖</span> الموظفون</button>
+    <button data-view="settings"><span>⚙️</span> الربط</button>
+  </nav>
+
+  <!-- ===== نوافذ Dialog ===== -->
+  <dialog id="orderModal" class="modal">
+    <form id="orderForm" method="dialog">
+      <div class="modal-head">
+        <h3>+ إضافة طلبية جديدة / تجربة مسار شوبيفاي</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('orderModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>اسم الزبون الكامل *</label>
+            <input id="ordName" class="input" required placeholder="مثال: أحمد بن علي">
+          </div>
+          <div class="field">
+            <label>رقم الهاتف *</label>
+            <input id="ordPhone" class="input" required placeholder="05/06/07..." dir="ltr">
+          </div>
+          <div class="field">
+            <label>الولاية *</label>
+            <select id="ordWilaya" class="input" required></select>
+          </div>
+          <div class="field">
+            <label>البلدية *</label>
+            <input id="ordCommune" class="input" required placeholder="مثال: باب الزوار">
+          </div>
+          <div class="field full">
+            <label>العنوان</label>
+            <input id="ordAddress" class="input" placeholder="الحي / الشارع (اختياري)">
+          </div>
+          <div class="field">
+            <label>المنتج *</label>
+            <input id="ordProduct" class="input" list="productsDatalist" required placeholder="اسم المنتج">
+            <datalist id="productsDatalist"></datalist>
+          </div>
+          <div class="field">
+            <label>الكمية</label>
+            <input id="ordQty" type="number" min="1" value="1" class="input">
+          </div>
+          <div class="field">
+            <label>المبلغ الإجمالي (دج) *</label>
+            <input id="ordTotal" type="number" min="0" required class="input" placeholder="3500">
+          </div>
+          <div class="field">
+            <label>نوع التوصيل</label>
+            <select id="ordStopDesk" class="input">
+              <option value="0">توصيل إلى المنزل</option>
+              <option value="1">مكتب DHD (Stop Desk)</option>
+            </select>
+          </div>
+          <div class="field full">
+            <label>ملاحظة</label>
+            <input id="ordNote" class="input" placeholder="مثال: الاتصال بعد 17:00">
+          </div>
+        </div>
+        <label class="toggle-row" style="border:none;padding:4px 0">
+          <span>إرسال رسالة تأكيد واتساب للزبون الآن؟</span>
+          <input id="ordSendWa" type="checkbox" checked>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('orderModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ الطلبية</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="productModal" class="modal">
+    <form id="productForm" method="dialog">
+      <div class="modal-head">
+        <h3 id="productModalTitle">+ إضافة منتج للمحل</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('productModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="prodId">
+        <div class="form-grid">
+          <div class="field full">
+            <label>اسم المنتج *</label>
+            <input id="prodName" class="input" required placeholder="مثال: الرف العمودي متعدد الاستعمالات">
+          </div>
+          <div class="field">
+            <label>رمز المنتج (SKU)</label>
+            <input id="prodSku" class="input" placeholder="REF-001" dir="ltr">
+          </div>
+          <div class="field">
+            <label>كلمات مطابقة في Shopify (بفاصلة)</label>
+            <input id="prodMatch" class="input" placeholder="الرف العمودي, raf">
+          </div>
+          <div class="field">
+            <label>سعر الشراء / رأس المال (دج) *</label>
+            <input id="prodCost" type="number" min="0" required class="input" placeholder="1800">
+          </div>
+          <div class="field">
+            <label>سعر البيع للزبون (دج) *</label>
+            <input id="prodSell" type="number" min="0" required class="input" placeholder="3200">
+          </div>
+          <div class="field">
+            <label>الكمية الحالية في المحل *</label>
+            <input id="prodQty" type="number" min="0" required class="input" value="0">
+          </div>
+          <div class="field">
+            <label>حد التنبيه لانخفاض المخزون</label>
+            <input id="prodThreshold" type="number" min="0" class="input" value="5">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('productModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ المنتج</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="movementModal" class="modal">
+    <form id="movementForm" method="dialog">
+      <div class="modal-head">
+        <h3>تعديل كمية المخزون — <span id="movProdName"></span></h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('movementModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="movProdId">
+        <div class="form-grid">
+          <div class="field">
+            <label>نوع الحركة</label>
+            <select id="movType" class="input">
+              <option value="in">➕ إدخال / شراء سلعة</option>
+              <option value="out">➖ إخراج / بيع مباشر</option>
+              <option value="return">↩️ رجوع روتور للمحل</option>
+              <option value="adjust">🔧 تعيين كمية محددة</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>الكمية *</label>
+            <input id="movQty" type="number" min="0" required class="input" value="1">
+          </div>
+          <div class="field full">
+            <label>ملاحظة</label>
+            <input id="movNote" class="input" placeholder="مثال: دفعة جديدة من المورد">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('movementModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">تطبيق</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="expenseModal" class="modal">
+    <form id="expenseForm" method="dialog">
+      <div class="modal-head">
+        <h3>+ تسجيل مصروف جديد</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('expenseModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field full">
+            <label>البيان / الوصف *</label>
+            <input id="expTitle" class="input" required placeholder="مثال: إعلان فيسبوك للرف العمودي">
+          </div>
+          <div class="field">
+            <label>الفئة</label>
+            <select id="expCategory" class="input">
+              <option value="إعلانات">إعلانات (Ads)</option>
+              <option value="شراء سلعة">شراء سلعة (مخزون)</option>
+              <option value="تغليف">تغليف وكرتون</option>
+              <option value="رواتب">رواتب وعمولات</option>
+              <option value="كراء">كراء وفواتير</option>
+              <option value="أخرى">أخرى</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>المبلغ (دج) *</label>
+            <input id="expAmount" type="number" min="0" required class="input" placeholder="5000">
+          </div>
+          <div class="field full">
+            <label>التاريخ</label>
+            <input id="expDate" type="date" class="input">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('expenseModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ المصروف</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="capitalModal" class="modal">
+    <form id="capitalForm" method="dialog">
+      <div class="modal-head">
+        <h3>+ حركة صندوق / رأس مال</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('capitalModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>النوع</label>
+            <select id="capType" class="input">
+              <option value="capital_in">💵 إضافة رأس مال</option>
+              <option value="cod_collected">📥 قبض مستحقات DHD يدوياً</option>
+              <option value="withdrawal">📤 سحب شخصي / أرباح</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>المبلغ (دج) *</label>
+            <input id="capAmount" type="number" min="0" required class="input" placeholder="10000">
+          </div>
+          <div class="field full">
+            <label>ملاحظة</label>
+            <input id="capNote" class="input" placeholder="مثال: رأس مال بداية الشهر">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('capitalModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,807 @@
+/* BZ STORE — Business Management Dashboard Controller */
+const state = {
+  dashboard: null,
+  shFilter: 'all',
+  dhdFilter: 'all',
+  dhdSearch: '',
+  invSearch: '',
+  wilayas: [],
+  agentHistory: { accounting: [], tracking: [] }
+};
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmtMoney(n) {
+  return `${Math.round(Number(n) || 0).toLocaleString('en-US')} دج`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso).slice(0, 16);
+  return d.toLocaleString('fr-DZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function toast(msg, isError = false) {
+  const c = document.getElementById('toastContainer');
+  const el = document.createElement('div');
+  el.className = `toast${isError ? ' error' : ''}`;
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts
+  });
+  if (res.status === 401) {
+    document.getElementById('loginScreen').style.display = 'grid';
+    throw new Error('مطلوب تسجيل الدخول');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `خطأ ${res.status}`);
+  return data;
+}
+
+function switchView(name) {
+  document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+  const target = document.getElementById(`view-${name}`);
+  if (target) target.classList.add('active');
+  document.querySelectorAll('[data-view]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === name);
+  });
+  try { history.replaceState(null, '', `#${name}`); } catch (e) {}
+}
+
+function closeModal(id) {
+  const d = document.getElementById(id);
+  if (d && d.open) d.close();
+}
+
+function openModal(id) {
+  const d = document.getElementById(id);
+  if (d && !d.open) d.showModal();
+}
+
+function copyText(elId) {
+  const text = document.getElementById(elId)?.textContent || '';
+  navigator.clipboard?.writeText(text)
+    .then(() => toast('✅ تم النسخ!'))
+    .catch(() => toast(text));
+}
+
+function renderStatus() {
+  const s = state.dashboard?.status || {};
+  const setSt = (dotId, txtId, ok, label) => {
+    const dot = document.getElementById(dotId);
+    const txt = document.getElementById(txtId);
+    if (dot) dot.className = `dot ${ok ? 'ok' : 'bad'}`;
+    if (txt) txt.textContent = label;
+  };
+  setSt('stWaDot', 'stWaTxt', s.whatsappConnected, s.whatsappConnected ? 'متصل' : 'غير متصل');
+  setSt('stDbDot', 'stDbTxt', s.dbConnected, s.dbMode === 'mongodb' ? 'MongoDB' : 'محلي');
+  setSt('stDhdDot', 'stDhdTxt', s.dhdConfigured, s.dhdConfigured ? 'جاهز' : 'ناقص');
+
+  const qrBtn = document.getElementById('qrLinkSidebar');
+  const waBanner = document.getElementById('waDisconnectedBanner');
+  if (qrBtn) qrBtn.style.display = s.whatsappConnected ? 'none' : 'inline-flex';
+  if (waBanner) waBanner.style.display = s.whatsappConnected ? 'none' : 'flex';
+
+  const secBanner = document.getElementById('securityBanner');
+  if (secBanner) secBanner.style.display = s.authEnabled ? 'none' : 'flex';
+
+  const origin = window.location.origin;
+  document.getElementById('shopifyWebhookUrl').textContent = `${origin}/webhooks/shopify/orders-create`;
+  document.getElementById('metaWebhookUrl').textContent = `${origin}/webhook`;
+  document.getElementById('qrPageUrl').textContent = `${origin}/qr`;
+
+  const list = [
+    ['🟢 واتساب (Baileys)', s.whatsappConnected, s.whatsappConnected ? `متصل (${esc(s.phone || '')})` : 'غير متصل — افتح صفحة QR'],
+    ['🍃 قاعدة البيانات', s.dbConnected, s.dbMode === 'mongodb' ? 'متصل بـ MongoDB Atlas' : 'تخزين محلي مؤقت (data/*.json)'],
+    ['🚚 DHD Express API', s.dhdConfigured, `${s.wilayasLoaded || 0} ولاية محمّلة`],
+    ['🤖 الذكاء الاصطناعي (Gemini)', s.geminiConfigured, s.geminiConfigured ? 'مفعّل' : 'غير مضبوط (GEMINI_API_KEY)'],
+    ['📩 SMS المجاني (Traccar)', s.smsConfigured, s.smsConfigured ? 'مفعّل' : 'غير مضبوط'],
+    ['💬 ماسنجر / إنستغرام (Meta)', s.metaConfigured, s.metaConfigured ? 'مربوط' : 'غير مضبوط'],
+    ['🔒 Shopify HMAC Secret', s.shopifySecretConfigured, s.shopifySecretConfigured ? 'محمي بتوقيع HMAC' : 'اختياري (SHOPIFY_WEBHOOK_SECRET)']
+  ];
+  document.getElementById('integrationsStatus').innerHTML = list.map(([lbl, ok, desc]) =>
+    `<div class="ledger-row"><span>${lbl}</span><span class="badge ${ok ? 'badge-green' : 'badge-amber'}">${desc}</span></div>`
+  ).join('');
+}
+
+function renderOverview() {
+  const sum = state.dashboard.summary;
+  const { revenue, profit, cashbox, inventory, orders, shopify } = sum;
+
+  document.getElementById('overviewUpdated').textContent =
+    `آخر تحديث: ${new Date().toLocaleTimeString('fr-DZ')} • طلبيات DHD: ${orders.totalDhd} • شوبيفاي: ${shopify.total}`;
+
+  const pendBadge = document.getElementById('badgePending');
+  if (shopify.pendingConfirmation > 0) {
+    pendBadge.style.display = 'inline-block';
+    pendBadge.textContent = shopify.pendingConfirmation;
+  } else pendBadge.style.display = 'none';
+
+  const lowBadge = document.getElementById('badgeLowStock');
+  const lowBanner = document.getElementById('lowStockBanner');
+  if (inventory.lowStockItems.length > 0) {
+    lowBadge.style.display = 'inline-block';
+    lowBadge.textContent = inventory.lowStockItems.length;
+    lowBanner.style.display = 'flex';
+    lowBanner.innerHTML = `<span>⚠️ <b>تنبيه مخزون منخفض:</b> ${inventory.lowStockItems.map((i) => `${esc(i.name)} (${i.quantity})`).join('، ')}</span><button class="btn btn-sm" onclick="switchView('inventory')">عرض المخزون</button>`;
+  } else {
+    lowBadge.style.display = 'none';
+    lowBanner.style.display = 'none';
+  }
+
+  document.getElementById('overviewKpis').innerHTML = `
+    <div class="kpi-card" style="--kpi-color:${profit.net >= 0 ? '#22c55e' : '#ef4444'}">
+      <div class="kpi-label"><span>صافي الربح الحقيقي</span><span>🏆</span></div>
+      <div class="kpi-value ${profit.net >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(profit.net)}</div>
+      <div class="kpi-sub">بعد التوصيل والسلعة والمصاريف والروتور</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#38bdf8">
+      <div class="kpi-label"><span>المبيعات المسلمة</span><span>✔️</span></div>
+      <div class="kpi-value">${fmtMoney(revenue.delivered)}</div>
+      <div class="kpi-sub">${orders.delivered} طلبية مسلّمة (${orders.deliveryRate}%)</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#f59e0b">
+      <div class="kpi-label"><span>أموال عند DHD (غير محصلة)</span><span>⏳</span></div>
+      <div class="kpi-value text-warn">${fmtMoney(revenue.pendingDhdCash)}</div>
+      <div class="kpi-sub">${orders.deliveredUnpaid} طلبية مسلّمة تنتظر القبض</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#a78bfa">
+      <div class="kpi-label"><span>قيمة المخزون في المحل</span><span>🏪</span></div>
+      <div class="kpi-value">${fmtMoney(inventory.costValue)}</div>
+      <div class="kpi-sub">${inventory.totalUnits} قطعة (بيع متوقع: ${fmtMoney(inventory.saleValue)})</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#22c55e">
+      <div class="kpi-label"><span>رصيد الصندوق المقدر</span><span>🏦</span></div>
+      <div class="kpi-value">${fmtMoney(cashbox.balance)}</div>
+      <div class="kpi-sub">رأس المال + المحصّل − المصاريف</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#ef4444">
+      <div class="kpi-label"><span>نسبة الروتور</span><span>🚨</span></div>
+      <div class="kpi-value text-red">${orders.returnRate}%</div>
+      <div class="kpi-sub">${orders.returned + orders.cancelled} طلبية مرتجعة/ملغاة</div>
+    </div>
+  `;
+
+  document.getElementById('pipelineBox').innerHTML = `
+    <div class="pipe-step"><span class="pipe-num text-warn">${shopify.pendingConfirmation}</span><span class="pipe-lbl">بانتظار تأكيد واتساب</span></div>
+    <div class="pipe-step"><span class="pipe-num text-info">${orders.preparing + orders.toWilaya}</span><span class="pipe-lbl">تحضير / إلى الولاية</span></div>
+    <div class="pipe-step"><span class="pipe-num" style="color:#67e8f9">${orders.atHub}</span><span class="pipe-lbl">في المركز / المكتب</span></div>
+    <div class="pipe-step"><span class="pipe-num text-info">${orders.inDelivery}</span><span class="pipe-lbl">قيد التوصيل</span></div>
+    <div class="pipe-step"><span class="pipe-num text-warn">${orders.tentative + orders.postponed}</span><span class="pipe-lbl">لم يرد / مؤجلة</span></div>
+    <div class="pipe-step"><span class="pipe-num text-green">${orders.delivered}</span><span class="pipe-lbl">تم التسليم ✔️</span></div>
+    <div class="pipe-step"><span class="pipe-num text-red">${orders.returned + orders.cancelled}</span><span class="pipe-lbl">روتور / ملغاة</span></div>
+  `;
+
+  const bars = [
+    ['المبيعات المسلمة', revenue.delivered, '#22c55e'],
+    ['مبيعات في الطريق', revenue.inTransit, '#38bdf8'],
+    ['تكلفة السلعة المباعة', sum.costs.cogs, '#a78bfa'],
+    ['مصاريف التوصيل', sum.costs.deliveryFees, '#f59e0b'],
+    ['المصاريف التشغيلية', sum.costs.operatingExpenses, '#fb7185'],
+    ['خسائر الروتور', sum.costs.returnFees, '#ef4444']
+  ];
+  const maxVal = Math.max(1, ...bars.map((b) => b[1]));
+  document.getElementById('overviewChart').innerHTML = bars.map(([lbl, val, color]) => `
+    <div class="bar-row">
+      <span>${lbl}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.round((val / maxVal) * 100)}%;background:${color}"></div></div>
+      <span class="bar-val">${fmtMoney(val)}</span>
+    </div>
+  `).join('');
+
+  const alerts = [];
+  if (shopify.pendingConfirmation > 0) alerts.push(['badge-amber', `${shopify.pendingConfirmation} طلبية شوبيفاي بانتظار تأكيد الزبون في الواتساب`]);
+  if (shopify.dhdError > 0) alerts.push(['badge-red', `${shopify.dhdError} طلبية تعذر إرسالها لـ DHD — تحتاج مراجعة`]);
+  if (orders.tentative > 0) alerts.push(['badge-amber', `${orders.tentative} طلبية لم يرد صاحبها على الموزع`]);
+  if (orders.stuck48h > 0) alerts.push(['badge-red', `${orders.stuck48h} طلبية معلّقة أكثر من 48 ساعة`]);
+  if (sum.costs.unmatchedCostOrders > 0) alerts.push(['badge-purple', `${sum.costs.unmatchedCostOrders} طلبية مسلّمة بدون سعر شراء مسجل في المخزون (أضف منتجاتك لحساب صافي ربح أدق)`]);
+  if (inventory.lowStockItems.length > 0) alerts.push(['badge-red', `${inventory.lowStockItems.length} منتج وصل للحد الأدنى في المحل`]);
+
+  document.getElementById('urgentAlertsBox').innerHTML = alerts.length > 0
+    ? alerts.map(([cls, txt]) => `<div class="ledger-row"><span class="badge ${cls}" style="white-space:normal;text-align:right;line-height:1.5">${esc(txt)}</span></div>`).join('')
+    : '<div class="empty">✅ كل شيء ممتاز! لا توجد تنبيهات عاجلة حالياً.</div>';
+}
+
+function renderOrders() {
+  const shOrders = (state.dashboard.shopifyOrders || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  document.getElementById('shopifyCount').textContent = shOrders.length;
+  const shFiltered = state.shFilter === 'all' ? shOrders : shOrders.filter((o) => o.confirmationStatus === state.shFilter);
+
+  const shStatusBadge = {
+    pending_confirmation: ['badge-amber', '⏳ بانتظار التأكيد'],
+    confirmed: ['badge-blue', '✅ مؤكدة'],
+    sent_to_dhd: ['badge-green', '🚚 أُرسلت لـ DHD'],
+    dhd_error: ['badge-red', '❌ خطأ في DHD'],
+    cancelled: ['badge-slate', 'ملغاة']
+  };
+
+  document.getElementById('shopifyOrdersBody').innerHTML = shFiltered.length === 0
+    ? '<tr><td colspan="8" class="empty">لا توجد طلبيات شوبيفاي في هذا القسم — يمكنك إضافة طلبية تجريبية أو ربط Webhook شوبيفاي.</td></tr>'
+    : shFiltered.map((o) => {
+      const [cls, lbl] = shStatusBadge[o.confirmationStatus] || ['badge-slate', o.confirmationStatus];
+      const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
+      const riskBadge = o.blacklistWarning ? '<div class="badge badge-red" style="margin-top:4px">⚠️ روتور سابق</div>' : '';
+      const errNote = o.dhdError ? `<div class="text-red" style="font-size:11px;margin-top:3px">${esc(o.dhdError)}</div>` : '';
+      const btns = [];
+      if (o.confirmationStatus === 'pending_confirmation') {
+        btns.push(`<button class="btn btn-sm btn-primary" onclick="shopifyAction('${esc(o._id)}','confirm')">تأكيد وإرسال DHD</button>`);
+        btns.push(`<button class="btn btn-sm btn-info" onclick="shopifyAction('${esc(o._id)}','resend')">إعادة واتساب</button>`);
+        btns.push(`<button class="btn btn-sm btn-danger" onclick="shopifyAction('${esc(o._id)}','cancel')">إلغاء</button>`);
+      } else if (o.confirmationStatus === 'dhd_error' || o.confirmationStatus === 'confirmed') {
+        btns.push(`<button class="btn btn-sm btn-primary" onclick="shopifyAction('${esc(o._id)}','send-dhd')">إرسال لـ DHD</button>`);
+        btns.push(`<button class="btn btn-sm btn-danger" onclick="shopifyAction('${esc(o._id)}','cancel')">إلغاء</button>`);
+      }
+      btns.push(`<button class="btn btn-sm" onclick="shopifyAction('${esc(o._id)}','delete')" title="حذف">🗑️</button>`);
+      return `<tr>
+        <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
+        <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>${riskBadge}</td>
+        <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div></td>
+        <td>${itemsStr}</td>
+        <td><b>${fmtMoney(o.totalAmount)}</b></td>
+        <td><span class="badge ${cls}">${lbl}</span>${errNote}</td>
+        <td>${o.dhdTracking ? `<code>${esc(o.dhdTracking)}</code>` : '-'}</td>
+        <td><div class="actions-cell">${btns.join('')}</div></td>
+      </tr>`;
+    }).join('');
+
+  const dhdList = state.dashboard.dhdOrders || [];
+  document.getElementById('dhdCount').textContent = dhdList.length;
+  const q = state.dhdSearch.toLowerCase().trim();
+  const dhdFiltered = dhdList.filter((o) => {
+    const k = o.norm.key;
+    if (state.dhdFilter === 'delivered' && !o.norm.isDelivered) return false;
+    else if (state.dhdFilter === 'returned' && !o.norm.isReturn && !o.norm.isCancelled) return false;
+    else if (!['all', 'delivered', 'returned'].includes(state.dhdFilter) && k !== state.dhdFilter) return false;
+    if (!q) return true;
+    return [o.norm.tracking, o.norm.name, o.norm.phone, o.norm.wilayaName, o.norm.address, o.norm.rawStatus]
+      .some((f) => String(f || '').toLowerCase().includes(q));
+  });
+
+  document.getElementById('dhdOrdersBody').innerHTML = dhdFiltered.length === 0
+    ? '<tr><td colspan="7" class="empty">لا توجد طلبيات مطابقة للبحث.</td></tr>'
+    : dhdFiltered.map((o) => {
+      const n = o.norm;
+      return `<tr>
+        <td><b>${esc(n.tracking)}</b></td>
+        <td>${esc(n.name)}</td>
+        <td dir="ltr" style="text-align:right">${esc(n.phone)}</td>
+        <td>${esc(n.wilayaName)}<div class="text-muted" style="font-size:12px">${esc(n.address)}</div></td>
+        <td><b>${fmtMoney(n.amount)}</b></td>
+        <td><span class="badge badge-${esc(n.color)}">${esc(n.labelAr)}</span></td>
+        <td class="text-muted" style="font-size:12px">${esc(n.reason || n.rawStatus || '-')}</td>
+      </tr>`;
+    }).join('');
+}
+
+function renderInventory() {
+  const inv = state.dashboard.inventory || [];
+  const sum = state.dashboard.summary.inventory;
+
+  document.getElementById('invKpis').innerHTML = `
+    <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>عدد المنتجات</span><span>🏷️</span></div><div class="kpi-value">${sum.productsCount}</div></div>
+    <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>إجمالي القطع في المحل</span><span>📦</span></div><div class="kpi-value">${sum.totalUnits}</div></div>
+    <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>رأس المال في المخزون</span><span>💵</span></div><div class="kpi-value">${fmtMoney(sum.costValue)}</div></div>
+    <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>الربح المتوقع بعد البيع</span><span>✨</span></div><div class="kpi-value text-green">${fmtMoney(sum.potentialProfit)}</div></div>
+  `;
+
+  const dl = document.getElementById('productsDatalist');
+  dl.innerHTML = inv.map((p) => `<option value="${esc(p.name)}"></option>`).join('');
+
+  const q = state.invSearch.toLowerCase().trim();
+  const filtered = inv.filter((p) => !q || `${p.name} ${p.sku || ''}`.toLowerCase().includes(q));
+
+  document.getElementById('inventoryBody').innerHTML = filtered.length === 0
+    ? '<tr><td colspan="9" class="empty">المخزون فارغ حالياً — أضف منتجات المحل لحساب الأرباح وتنقص الكميات أوتوماتيكياً.</td></tr>'
+    : filtered.map((p) => {
+      const qty = Number(p.quantity) || 0;
+      const cost = Number(p.costPrice) || 0;
+      const sell = Number(p.sellPrice) || 0;
+      const margin = sell - cost;
+      const thresh = Number(p.lowStockThreshold ?? 5);
+      const badge = qty === 0
+        ? '<span class="badge badge-red">نفذ</span>'
+        : (qty <= thresh ? '<span class="badge badge-amber">منخفض</span>' : '<span class="badge badge-green">متوفر</span>');
+      return `<tr>
+        <td><b>${esc(p.name)}</b></td>
+        <td>${esc(p.sku || '-')}</td>
+        <td>${fmtMoney(cost)}</td>
+        <td>${fmtMoney(sell)}</td>
+        <td class="${margin >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(margin)}</td>
+        <td><b style="font-size:16px">${qty}</b></td>
+        <td>${fmtMoney(qty * cost)}</td>
+        <td>${badge}</td>
+        <td><div class="actions-cell">
+          <button class="btn btn-sm btn-primary" onclick="openMovementModal('${esc(p._id)}','${esc(p.name)}')">± كمية</button>
+          <button class="btn btn-sm" onclick="editProduct('${esc(p._id)}')">تعديل</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteProduct('${esc(p._id)}')">🗑️</button>
+        </div></td>
+      </tr>`;
+    }).join('');
+
+  const movs = (state.dashboard.stockMovements || []).slice().sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 50);
+  const movLabel = {
+    in: ['badge-green', '➕ شراء/إدخال'],
+    out: ['badge-red', '➖ بيع/شحن'],
+    return: ['badge-amber', '↩️ رجوع روتور'],
+    adjust: ['badge-blue', '🔧 تعديل يدوي']
+  };
+  document.getElementById('movementsBody').innerHTML = movs.length === 0
+    ? '<tr><td colspan="5" class="empty">لا توجد حركات مخزون مسجلة بعد.</td></tr>'
+    : movs.map((m) => {
+      const [cls, lbl] = movLabel[m.type] || ['badge-slate', m.type];
+      return `<tr>
+        <td class="text-muted">${fmtDate(m.date)}</td>
+        <td><b>${esc(m.productName)}</b></td>
+        <td><span class="badge ${cls}">${lbl}</span></td>
+        <td><b>${m.qty}</b></td>
+        <td>${esc(m.note || m.orderRef || '-')}</td>
+      </tr>`;
+    }).join('');
+}
+
+function renderFinance() {
+  const s = state.dashboard.summary;
+  const { revenue, costs, profit, cashbox, orders, wilayaStats } = s;
+
+  document.getElementById('finKpis').innerHTML = `
+    <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>صافي الربح</span><span>🏆</span></div><div class="kpi-value ${profit.net >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(profit.net)}</div></div>
+    <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>المبيعات المحصّلة</span><span>✅</span></div><div class="kpi-value">${fmtMoney(revenue.collected)}</div><div class="kpi-sub">${orders.deliveredPaid} طلبية مدفوعة</div></div>
+    <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>عند DHD (غير محصلة)</span><span>⏳</span></div><div class="kpi-value text-warn">${fmtMoney(revenue.pendingDhdCash)}</div><div class="kpi-sub">${orders.deliveredUnpaid} طلبية مسلّمة</div></div>
+    <div class="kpi-card" style="--kpi-color:#ef4444"><div class="kpi-label"><span>إجمالي المصاريف</span><span>💸</span></div><div class="kpi-value text-red">${fmtMoney(costs.operatingExpenses + costs.supplierPurchases)}</div></div>
+    <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>رصيد الصندوق المقدر</span><span>🏦</span></div><div class="kpi-value">${fmtMoney(cashbox.balance)}</div></div>
+  `;
+
+  document.getElementById('pnlBox').innerHTML = `
+    <div class="ledger-row"><span>(+) إجمالي المبيعات المسلمة (${orders.delivered} طلبية)</span><b class="text-green">${fmtMoney(revenue.delivered)}</b></div>
+    <div class="ledger-row"><span>(−) مصاريف التوصيل (DHD)</span><b class="text-red">− ${fmtMoney(costs.deliveryFees)}</b></div>
+    <div class="ledger-row"><span>(−) تكلفة السلعة المباعة (COGS)${costs.unmatchedCostOrders > 0 ? ` <small class="text-warn">(${costs.unmatchedCostOrders} بلا تكلفة)</small>` : ''}</span><b class="text-red">− ${fmtMoney(costs.cogs)}</b></div>
+    <div class="ledger-row"><span><b>= الربح الإجمالي</b></span><b>${fmtMoney(profit.gross)}</b></div>
+    <div class="ledger-row"><span>(−) خسائر الروتور</span><b class="text-red">− ${fmtMoney(costs.returnFees)}</b></div>
+    <div class="ledger-row"><span>(−) المصاريف التشغيلية (إعلانات، تغليف، رواتب...)</span><b class="text-red">− ${fmtMoney(costs.operatingExpenses)}</b></div>
+    <div class="ledger-row total"><span>🏆 صافي الربح الحقيقي</span><span class="${profit.net >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(profit.net)}</span></div>
+  `;
+
+  const catEntries = Object.entries(costs.expensesByCategory || {});
+  const maxCat = Math.max(1, ...catEntries.map((x) => x[1]));
+  document.getElementById('expenseCatChart').innerHTML = catEntries.length === 0
+    ? '<div class="empty">سجّل مصاريفك (إعلانات، تغليف، شراء سلعة...) باش تشوف التحليل.</div>'
+    : catEntries.map(([cat, val]) => `
+      <div class="bar-row">
+        <span>${esc(cat)}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((val / maxCat) * 100)}%;background:#f59e0b"></div></div>
+        <span class="bar-val">${fmtMoney(val)}</span>
+      </div>
+    `).join('');
+
+  const exps = (state.dashboard.expenses || []).slice().sort((a, b) => new Date(b.date) - new Date(a.date));
+  document.getElementById('expensesBody').innerHTML = exps.length === 0
+    ? '<tr><td colspan="5" class="empty">لا توجد مصاريف مسجلة.</td></tr>'
+    : exps.map((e) => `<tr>
+      <td class="text-muted">${esc(String(e.date || '').slice(0, 10))}</td>
+      <td>${esc(e.title)}</td>
+      <td><span class="badge badge-amber">${esc(e.category)}</span></td>
+      <td class="text-red"><b>${fmtMoney(e.amount)}</b></td>
+      <td><button class="btn btn-sm btn-danger" onclick="deleteExpense('${esc(e._id)}')">✕</button></td>
+    </tr>`).join('');
+
+  const caps = (state.dashboard.capitalLogs || []).slice().sort((a, b) => new Date(b.date) - new Date(a.date));
+  const capLabels = { capital_in: ['badge-green', 'رأس مال'], cod_collected: ['badge-info', 'قبض DHD'], withdrawal: ['badge-red', 'سحب'] };
+  document.getElementById('capitalBody').innerHTML = caps.length === 0
+    ? '<tr><td colspan="5" class="empty">لا توجد حركات صندوق مسجلة.</td></tr>'
+    : caps.map((c) => {
+      const [cls, lbl] = capLabels[c.type] || ['badge-slate', c.type];
+      return `<tr>
+        <td class="text-muted">${esc(String(c.date || '').slice(0, 10))}</td>
+        <td><span class="badge ${cls}">${lbl}</span></td>
+        <td>${esc(c.note || '-')}</td>
+        <td><b>${fmtMoney(c.amount)}</b></td>
+        <td><button class="btn btn-sm btn-danger" onclick="deleteCapital('${esc(c._id)}')">✕</button></td>
+      </tr>`;
+    }).join('');
+
+  document.getElementById('wilayaBody').innerHTML = wilayaStats.length === 0
+    ? '<tr><td colspan="7" class="empty">لا توجد بيانات ولايات بعد.</td></tr>'
+    : wilayaStats.map((w) => `<tr>
+      <td><b>${esc(w.wilaya)}</b></td>
+      <td>${w.total}</td>
+      <td class="text-green">${w.delivered}</td>
+      <td class="text-info">${w.inTransit}</td>
+      <td class="text-red">${w.returned}</td>
+      <td><span class="badge ${w.successRate >= 70 ? 'badge-green' : (w.successRate >= 40 ? 'badge-amber' : 'badge-red')}">${w.successRate}%</span></td>
+      <td><b>${fmtMoney(w.revenue)}</b></td>
+    </tr>`).join('');
+}
+
+function renderSettingsAndBlacklist() {
+  const st = state.dashboard.settings || {};
+  document.getElementById('setStoreName').value = st.storeName || 'BZ STORE';
+  document.getElementById('setStoreUrl').value = st.storeUrl || '';
+  document.getElementById('setAdminPhones').value = (st.adminPhones || []).join(', ');
+  document.getElementById('setLowStock').value = st.lowStockThreshold ?? 5;
+  document.getElementById('setDefaultFee').value = st.defaultWilayaFee ?? 600;
+  document.getElementById('setAutoConfirm').checked = Boolean(st.autoConfirmMessage);
+  document.getElementById('setAutoDhd').checked = Boolean(st.autoSendToDhdOnConfirm);
+
+  const bl = state.dashboard.blacklist || [];
+  document.getElementById('blacklistBody').innerHTML = bl.length === 0
+    ? '<tr><td colspan="5" class="empty">القائمة نظيفة — لم يُسجّل أي روتور متكرر بعد.</td></tr>'
+    : bl.map((b) => `<tr>
+      <td dir="ltr" style="text-align:right"><b>${esc(b.phone)}</b></td>
+      <td><span class="badge badge-red">${b.returnCount}</span></td>
+      <td><code>${esc(b.lastTracking || '-')}</code></td>
+      <td>${esc(b.lastReason || '-')}</td>
+      <td><button class="btn btn-sm" onclick="removeBlacklist('${esc(b.phone)}')">إزالة</button></td>
+    </tr>`).join('');
+}
+
+function renderAll() {
+  if (!state.dashboard) return;
+  renderStatus();
+  renderOverview();
+  renderOrders();
+  renderInventory();
+  renderFinance();
+  renderSettingsAndBlacklist();
+}
+
+async function loadDashboard() {
+  try {
+    state.dashboard = await api('/api/dashboard');
+    renderAll();
+  } catch (e) {
+    if (e.message !== 'مطلوب تسجيل الدخول') toast(e.message, true);
+  }
+}
+
+async function loadWilayas() {
+  try {
+    const data = await api('/api/dhd/meta');
+    state.wilayas = data.wilayas || [];
+    const sel = document.getElementById('ordWilaya');
+    const items = state.wilayas.length > 0
+      ? state.wilayas.map((w) => `<option value="${w.wilaya_id}">${w.wilaya_id} - ${esc(w.wilaya_name)}</option>`)
+      : ['<option value="16">16 - Alger</option>', '<option value="31">31 - Oran</option>', '<option value="25">25 - Constantine</option>', '<option value="19">19 - Sétif</option>', '<option value="17">17 - Djelfa</option>'];
+    sel.innerHTML = items.join('');
+    sel.value = '16';
+  } catch (e) {}
+}
+
+async function syncDhdNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/sync', { method: 'POST' });
+    await loadDashboard();
+    toast('✅ تم تحديث بيانات DHD Express');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openNewOrderModal() {
+  document.getElementById('orderForm').reset();
+  if (document.getElementById('ordWilaya').options.length > 0) {
+    document.getElementById('ordWilaya').value = '16';
+  }
+  document.getElementById('ordSendWa').checked = true;
+  openModal('orderModal');
+}
+
+async function shopifyAction(id, action) {
+  if (action === 'delete' && !confirm('هل أنت متأكد من حذف هذه الطلبية؟')) return;
+  try {
+    const res = await api(`/api/shopify-orders/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+    toast(res.message || '✅ تم التنفيذ');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function openProductModal() {
+  document.getElementById('productForm').reset();
+  document.getElementById('prodId').value = '';
+  document.getElementById('productModalTitle').textContent = '+ إضافة منتج للمحل';
+  openModal('productModal');
+}
+
+function editProduct(id) {
+  const p = (state.dashboard?.inventory || []).find((x) => x._id === id);
+  if (!p) return;
+  document.getElementById('prodId').value = p._id;
+  document.getElementById('prodName').value = p.name || '';
+  document.getElementById('prodSku').value = p.sku || '';
+  document.getElementById('prodMatch').value = p.shopifyMatch || '';
+  document.getElementById('prodCost').value = p.costPrice ?? 0;
+  document.getElementById('prodSell').value = p.sellPrice ?? 0;
+  document.getElementById('prodQty').value = p.quantity ?? 0;
+  document.getElementById('prodThreshold').value = p.lowStockThreshold ?? 5;
+  document.getElementById('productModalTitle').textContent = 'تعديل المنتج';
+  openModal('productModal');
+}
+
+async function deleteProduct(id) {
+  if (!confirm('حذف هذا المنتج من المخزون؟')) return;
+  try {
+    await api(`/api/inventory/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم حذف المنتج');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openMovementModal(id, name) {
+  document.getElementById('movementForm').reset();
+  document.getElementById('movProdId').value = id;
+  document.getElementById('movProdName').textContent = name;
+  openModal('movementModal');
+}
+
+function openExpenseModal() {
+  document.getElementById('expenseForm').reset();
+  document.getElementById('expDate').value = new Date().toISOString().slice(0, 10);
+  openModal('expenseModal');
+}
+
+async function deleteExpense(id) {
+  try {
+    await api(`/api/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('تم حذف المصروف');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openCapitalModal() {
+  document.getElementById('capitalForm').reset();
+  openModal('capitalModal');
+}
+
+async function deleteCapital(id) {
+  try {
+    await api(`/api/capital/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('تم حذف الحركة');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function removeBlacklist(phone) {
+  try {
+    await api(`/api/blacklist/${encodeURIComponent(phone)}`, { method: 'DELETE' });
+    toast('✅ تمت الإزالة من القائمة');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function sendAgentMsg(agent, presetText) {
+  const input = document.getElementById(agent === 'accounting' ? 'accountingInput' : 'trackingInput');
+  const chat = document.getElementById(agent === 'accounting' ? 'accountingChat' : 'trackingChat');
+  const question = (presetText || input.value || '').trim();
+  if (!question) return;
+  if (!presetText) input.value = '';
+
+  const uDiv = document.createElement('div');
+  uDiv.className = 'msg user';
+  uDiv.textContent = question;
+  chat.appendChild(uDiv);
+
+  const bDiv = document.createElement('div');
+  bDiv.className = 'msg bot';
+  bDiv.textContent = '⏳ جاري تحليل البيانات الحقيقية...';
+  chat.appendChild(bDiv);
+  chat.scrollTop = chat.scrollHeight;
+
+  try {
+    const res = await api(`/api/agents/${agent}`, {
+      method: 'POST',
+      body: JSON.stringify({ question, history: state.agentHistory[agent] })
+    });
+    bDiv.textContent = res.reply || 'لم يصل رد.';
+    state.agentHistory[agent].push(
+      { role: 'user', parts: [{ text: question }] },
+      { role: 'model', parts: [{ text: res.reply || '' }] }
+    );
+    if (state.agentHistory[agent].length > 8) {
+      state.agentHistory[agent].splice(0, state.agentHistory[agent].length - 8);
+    }
+  } catch (e) {
+    bDiv.textContent = `❌ تعذر الرد: ${e.message}`;
+  }
+  chat.scrollTop = chat.scrollHeight;
+}
+
+// ===== Event Bindings =====
+document.addEventListener('DOMContentLoaded', async () => {
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  const hash = window.location.hash.replace('#', '');
+  if (hash && document.getElementById(`view-${hash}`)) switchView(hash);
+
+  document.querySelectorAll('#shopifyFilterChips .chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#shopifyFilterChips .chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      state.shFilter = chip.dataset.shFilter;
+      renderOrders();
+    });
+  });
+
+  document.querySelectorAll('#dhdFilterChips .chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#dhdFilterChips .chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      state.dhdFilter = chip.dataset.dhdFilter;
+      renderOrders();
+    });
+  });
+
+  document.getElementById('dhdSearch').addEventListener('input', (e) => {
+    state.dhdSearch = e.target.value;
+    renderOrders();
+  });
+
+  document.getElementById('invSearch').addEventListener('input', (e) => {
+    state.invSearch = e.target.value;
+    renderInventory();
+  });
+
+  document.getElementById('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('loginError');
+    errEl.textContent = '';
+    try {
+      await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ password: document.getElementById('loginPassword').value })
+      });
+      document.getElementById('loginScreen').style.display = 'none';
+      await loadWilayas();
+      await loadDashboard();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+
+  document.getElementById('orderForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const sel = document.getElementById('ordWilaya');
+    const body = {
+      customerName: document.getElementById('ordName').value,
+      phone: document.getElementById('ordPhone').value,
+      wilayaId: Number(sel.value),
+      wilaya: sel.options[sel.selectedIndex]?.text || '',
+      commune: document.getElementById('ordCommune').value,
+      adresse: document.getElementById('ordAddress').value,
+      productName: document.getElementById('ordProduct').value,
+      qty: Number(document.getElementById('ordQty').value) || 1,
+      totalAmount: Number(document.getElementById('ordTotal').value) || 0,
+      stopDesk: document.getElementById('ordStopDesk').value === '1',
+      note: document.getElementById('ordNote').value,
+      sendWhatsApp: document.getElementById('ordSendWa').checked
+    };
+    try {
+      const res = await api('/api/shopify-orders/manual', { method: 'POST', body: JSON.stringify(body) });
+      closeModal('orderModal');
+      toast(res.message || '✅ تم تسجيل الطلبية');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('productForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('prodId').value;
+    const body = {
+      name: document.getElementById('prodName').value,
+      sku: document.getElementById('prodSku').value,
+      shopifyMatch: document.getElementById('prodMatch').value,
+      costPrice: Number(document.getElementById('prodCost').value) || 0,
+      sellPrice: Number(document.getElementById('prodSell').value) || 0,
+      quantity: Number(document.getElementById('prodQty').value) || 0,
+      lowStockThreshold: Number(document.getElementById('prodThreshold').value) || 5
+    };
+    try {
+      if (id) await api(`/api/inventory/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+      else await api('/api/inventory', { method: 'POST', body: JSON.stringify(body) });
+      closeModal('productModal');
+      toast('✅ تم حفظ المنتج');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('movementForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('movProdId').value;
+    try {
+      await api(`/api/inventory/${encodeURIComponent(id)}/movement`, {
+        method: 'POST',
+        body: JSON.stringify({
+          type: document.getElementById('movType').value,
+          qty: Number(document.getElementById('movQty').value) || 0,
+          note: document.getElementById('movNote').value
+        })
+      });
+      closeModal('movementModal');
+      toast('✅ تم تحديث الكمية');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('expenseForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/expenses', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: document.getElementById('expTitle').value,
+          category: document.getElementById('expCategory').value,
+          amount: Number(document.getElementById('expAmount').value) || 0,
+          date: document.getElementById('expDate').value
+        })
+      });
+      closeModal('expenseModal');
+      toast('✅ تم تسجيل المصروف');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('capitalForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/capital', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: document.getElementById('capType').value,
+          amount: Number(document.getElementById('capAmount').value) || 0,
+          note: document.getElementById('capNote').value
+        })
+      });
+      closeModal('capitalModal');
+      toast('✅ تم حفظ حركة الصندوق');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const phones = document.getElementById('setAdminPhones').value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const body = {
+      storeName: document.getElementById('setStoreName').value.trim(),
+      storeUrl: document.getElementById('setStoreUrl').value.trim(),
+      adminPhones: phones,
+      lowStockThreshold: Number(document.getElementById('setLowStock').value) || 5,
+      defaultWilayaFee: Number(document.getElementById('setDefaultFee').value) || 600,
+      autoConfirmMessage: document.getElementById('setAutoConfirm').checked,
+      autoSendToDhdOnConfirm: document.getElementById('setAutoDhd').checked
+    };
+    const pin = document.getElementById('setPin').value.trim();
+    if (pin) body.dashboardPin = pin;
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+      document.getElementById('setPin').value = '';
+      toast('✅ تم حفظ الإعدادات');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  await loadWilayas();
+  await loadDashboard();
+  setInterval(loadDashboard, 60000);
+});

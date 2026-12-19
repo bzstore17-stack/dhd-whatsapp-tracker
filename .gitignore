@@ -2,4 +2,5 @@ node_modules/
 .wwebjs_auth/
 .wwebjs_cache/
 sent_orders.json
+data/
 .env
