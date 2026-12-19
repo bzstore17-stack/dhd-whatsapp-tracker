@@ -13,6 +13,8 @@ const COLLECTIONS = [
     'stock_movements',
     'expenses',
     'capital_logs',
+    'dhd_settlements',
+    'ad_campaigns',
     'blacklist',
     'settings'
 ];

@@ -58,6 +58,8 @@ async function askAccountingAgent({ question, summary, recentExpenses = [], gemi
         costs: summary.costs,
         profit: summary.profit,
         cashbox: summary.cashbox,
+        dhdSettlement: summary.dhdSettlement,
+        ads: summary.ads,
         inventory: summary.inventory,
         orders: summary.orders,
         topProducts: summary.productStats.slice(0, 8),

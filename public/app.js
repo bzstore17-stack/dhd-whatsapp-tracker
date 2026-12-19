@@ -424,6 +424,69 @@ function renderFinance() {
       <td><span class="badge ${w.successRate >= 70 ? 'badge-green' : (w.successRate >= 40 ? 'badge-amber' : 'badge-red')}">${w.successRate}%</span></td>
       <td><b>${fmtMoney(w.revenue)}</b></td>
     </tr>`).join('');
+
+  // ===== تسوية أموال DHD =====
+  const stl = s.dhdSettlement || { grossDue: 0, deliveryFeesOnUnpaid: 0, returnFeesTotal: 0, netExpected: 0, totalSettled: 0, remainingGross: 0, remainingNet: 0, unpaidOrders: [] };
+  document.getElementById('dhdSettlementKpis').innerHTML = `
+    <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>إجمالي غير محصّل (خام)</span><span>📦</span></div><div class="kpi-value">${fmtMoney(stl.grossDue)}</div><div class="kpi-sub">رسوم التوصيل والروتور: ${fmtMoney(stl.deliveryFeesOnUnpaid + stl.returnFeesTotal)}</div></div>
+    <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>الصافي المتوقع من DHD</span><span>🧾</span></div><div class="kpi-value text-info">${fmtMoney(stl.netExpected)}</div><div class="kpi-sub">بعد خصم التوصيل والروتور</div></div>
+    <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>الدفعات المقبوضة من DHD</span><span>✅</span></div><div class="kpi-value text-green">${fmtMoney(stl.totalSettled)}</div></div>
+    <div class="kpi-card" style="--kpi-color:${stl.remainingNet > 0 ? '#ef4444' : '#22c55e'}"><div class="kpi-label"><span>المتبقي بذمة DHD (صافي)</span><span>⚖️</span></div><div class="kpi-value ${stl.remainingNet > 0 ? 'text-warn' : 'text-green'}">${fmtMoney(stl.remainingNet)}</div><div class="kpi-sub">متبقي خام: ${fmtMoney(stl.remainingGross)}</div></div>
+  `;
+
+  document.getElementById('unpaidDhdBody').innerHTML = (stl.unpaidOrders || []).length === 0
+    ? '<tr><td colspan="6" class="empty">✅ لا توجد طلبيات مسلّمة غير محصّلة عند DHD.</td></tr>'
+    : stl.unpaidOrders.map((u) => `<tr>
+      <td><b>${esc(u.tracking)}</b></td>
+      <td>${esc(u.name)}</td>
+      <td>${esc(u.wilaya)}</td>
+      <td>${fmtMoney(u.amount)}</td>
+      <td class="text-red">− ${fmtMoney(u.deliveryFee)}</td>
+      <td class="text-green"><b>${fmtMoney(u.netAmount)}</b></td>
+    </tr>`).join('');
+
+  const stlList = (state.dashboard.dhdSettlements || []).slice().sort((a, b) => new Date(b.date) - new Date(a.date));
+  document.getElementById('settlementsBody').innerHTML = stlList.length === 0
+    ? '<tr><td colspan="4" class="empty">لم تُسجّل دفعات مستلمة من DHD بعد.</td></tr>'
+    : stlList.map((x) => `<tr>
+      <td class="text-muted">${esc(String(x.date || '').slice(0, 10))}</td>
+      <td><b>${esc(x.reference || '-')}</b><div class="text-muted" style="font-size:11px">${esc(x.note || '')}</div></td>
+      <td class="text-green"><b>${fmtMoney(x.amount)}</b></td>
+      <td><button class="btn btn-sm btn-danger" onclick="deleteSettlement('${esc(x._id)}')">✕</button></td>
+    </tr>`).join('');
+
+  // ===== حاسبة الإعلانات (CPA & ROAS الحقيقي) =====
+  const ads = s.ads || { totalSpend: 0, overallRealCpa: 0, overallRoas: 0, campaigns: [] };
+  document.getElementById('adsKpis').innerHTML = `
+    <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>إجمالي مصروف الإعلانات</span><span>📣</span></div><div class="kpi-value text-warn">${fmtMoney(ads.totalSpend)}</div></div>
+    <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>تكلفة المسلّمة الحقيقية (Real CPA)</span><span>🎯</span></div><div class="kpi-value">${fmtMoney(ads.overallRealCpa)}</div><div class="kpi-sub">متوسط تكلفة الإعلان لكل طرد مسلّم</div></div>
+    <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>العائد الإجمالي (ROAS)</span><span>📈</span></div><div class="kpi-value text-green">${ads.overallRoas}x</div><div class="kpi-sub">كل 1 دج إعلان يجيب ${ads.overallRoas} دج مبيعات</div></div>
+  `;
+
+  const verdictMap = {
+    profitable: ['badge-green', '✅ رابحة'],
+    loss: ['badge-red', '❌ خاسرة'],
+    pending: ['badge-amber', '⏳ قيد التوصيل'],
+    no_orders: ['badge-slate', 'لا توجد طلبيات']
+  };
+  document.getElementById('adsBody').innerHTML = (ads.campaigns || []).length === 0
+    ? '<tr><td colspan="11" class="empty">أضف حملتك الإعلانية (الفيسبوك/تيك توك) لحساب الـ CPA الحقيقي بعد الروتور والـ ROAS.</td></tr>'
+    : ads.campaigns.map((c) => {
+      const [vCls, vLbl] = verdictMap[c.verdict] || ['badge-slate', c.verdict];
+      return `<tr>
+        <td><b>${esc(c.name)}</b><div class="text-muted" style="font-size:11px">${esc(c.platform)} • ${esc(String(c.date || '').slice(0, 10))}</div></td>
+        <td>${esc(c.productName)}</td>
+        <td class="text-warn"><b>${fmtMoney(c.spend)}</b></td>
+        <td>${c.orders}</td>
+        <td><span class="text-green">${c.delivered}</span> / <span class="text-red">${c.returned}</span></td>
+        <td>${fmtMoney(c.cpaOrder)}</td>
+        <td><b>${fmtMoney(c.realCpa)}</b></td>
+        <td><b>${c.roas}x</b></td>
+        <td class="${c.netProfit >= 0 ? 'text-green' : 'text-red'}"><b>${fmtMoney(c.netProfit)}</b></td>
+        <td><span class="badge ${vCls}">${vLbl}</span></td>
+        <td><button class="btn btn-sm btn-danger" onclick="deleteAdCampaign('${esc(c._id)}')">✕</button></td>
+      </tr>`;
+    }).join('');
 }
 
 function renderSettingsAndBlacklist() {
@@ -574,6 +637,34 @@ async function deleteCapital(id) {
   try {
     await api(`/api/capital/${encodeURIComponent(id)}`, { method: 'DELETE' });
     toast('تم حذف الحركة');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openSettlementModal() {
+  document.getElementById('settlementForm').reset();
+  document.getElementById('stlDate').value = new Date().toISOString().slice(0, 10);
+  openModal('settlementModal');
+}
+
+async function deleteSettlement(id) {
+  try {
+    await api(`/api/dhd-settlements/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('تم حذف الدفعة');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openAdModal() {
+  document.getElementById('adCampaignForm').reset();
+  document.getElementById('adDate').value = new Date().toISOString().slice(0, 10);
+  openModal('adCampaignModal');
+}
+
+async function deleteAdCampaign(id) {
+  try {
+    await api(`/api/ad-campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('تم حذف الحملة');
     await loadDashboard();
   } catch (e) { toast(e.message, true); }
 }
@@ -772,6 +863,43 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       closeModal('capitalModal');
       toast('✅ تم حفظ حركة الصندوق');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('settlementForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/dhd-settlements', {
+        method: 'POST',
+        body: JSON.stringify({
+          amount: Number(document.getElementById('stlAmount').value) || 0,
+          date: document.getElementById('stlDate').value,
+          reference: document.getElementById('stlRef').value,
+          note: document.getElementById('stlNote').value
+        })
+      });
+      closeModal('settlementModal');
+      toast('✅ تم تسجيل دفعة DHD بنجاح');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('adCampaignForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/ad-campaigns', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('adName').value,
+          platform: document.getElementById('adPlatform').value,
+          productName: document.getElementById('adProduct').value || 'كل المتجر',
+          spend: Number(document.getElementById('adSpend').value) || 0,
+          date: document.getElementById('adDate').value
+        })
+      });
+      closeModal('adCampaignModal');
+      toast('✅ تم حفظ الحملة وحساب العائد');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });

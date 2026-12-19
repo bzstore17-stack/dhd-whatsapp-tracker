@@ -68,11 +68,15 @@ function computeFinancialSummary({
     inventory = [],
     expenses = [],
     capitalLogs = [],
+    dhdSettlements = [],
+    adCampaigns = [],
     lowStockThreshold = 5
 }) {
     let deliveredRevenue = 0;
     let collectedRevenue = 0;
     let pendingDhdCash = 0;
+    let pendingDhdDeliveryFees = 0;
+    const unpaidDhdOrders = [];
     let inTransitRevenue = 0;
     let totalDeliveryFees = 0;
     let totalReturnFees = 0;
@@ -155,6 +159,16 @@ function computeFinancialSummary({
             } else {
                 countDeliveredUnpaid++;
                 pendingDhdCash += ns.amount;
+                pendingDhdDeliveryFees += ns.deliveryFee;
+                unpaidDhdOrders.push({
+                    tracking: ns.tracking,
+                    name: ns.name,
+                    wilaya: ns.wilayaName,
+                    amount: ns.amount,
+                    deliveryFee: ns.deliveryFee,
+                    netAmount: Math.max(0, ns.amount - ns.deliveryFee),
+                    updatedAt: ns.updatedAt
+                });
             }
 
             let orderCost = 0;
@@ -231,6 +245,102 @@ function computeFinancialSummary({
         }
     }
 
+    // تسوية أموال DHD (الدفعات المقبوضة من DHD)
+    let totalDhdSettled = 0;
+    for (const st of dhdSettlements) {
+        totalDhdSettled += Number(st.amount) || 0;
+    }
+    const netExpectedFromDhd = Math.max(0, pendingDhdCash - pendingDhdDeliveryFees - totalReturnFees);
+    const remainingDhdGross = Math.max(0, pendingDhdCash - totalDhdSettled);
+    const remainingDhdNet = Math.max(0, netExpectedFromDhd - totalDhdSettled);
+
+    // حاسبة الإعلانات (CPA و ROAS الحقيقي بعد الروتور)
+    let totalAdSpend = 0;
+    const adReports = adCampaigns.map((camp) => {
+        const spend = Number(camp.spend) || 0;
+        totalAdSpend += spend;
+        const targetProduct = stripText(camp.productName || '');
+        const isAllStore = !targetProduct || targetProduct === 'كل المتجر' || targetProduct === 'all';
+        const matchedProd = !isAllStore ? matchInventoryProduct(inventory, { name: camp.productName, sku: camp.sku || '' }) : null;
+
+        let campOrders = 0;
+        let campDelivered = 0;
+        let campReturned = 0;
+        let campRevenue = 0;
+        let campCogs = 0;
+        let campDelivFees = 0;
+        let campReturnFees = 0;
+
+        for (const order of dhdOrders) {
+            const ns = normalizeDhdStatus(order);
+            const items = parseOrderItems(order);
+            let matches = isAllStore;
+            let matchedQty = 0;
+            if (!isAllStore) {
+                for (const it of items) {
+                    const invMatch = matchInventoryProduct(inventory, it);
+                    const sameProd = (matchedProd && invMatch && invMatch._id === matchedProd._id) ||
+                        stripText(it.name).includes(targetProduct) ||
+                        targetProduct.includes(stripText(it.name));
+                    if (sameProd) {
+                        matches = true;
+                        matchedQty += it.qty;
+                    }
+                }
+            } else {
+                matchedQty = items.reduce((acc, i) => acc + i.qty, 0);
+            }
+            if (!matches) continue;
+
+            campOrders++;
+            if (ns.isDelivered) {
+                campDelivered++;
+                campRevenue += ns.amount;
+                campDelivFees += ns.deliveryFee;
+                if (matchedProd && Number(matchedProd.costPrice) > 0) {
+                    campCogs += Number(matchedProd.costPrice) * (matchedQty || 1);
+                } else {
+                    for (const it of items) {
+                        const m = matchInventoryProduct(inventory, it);
+                        if (m && Number(m.costPrice) > 0) campCogs += Number(m.costPrice) * it.qty;
+                    }
+                }
+            } else if (ns.isReturn || ns.isCancelled) {
+                campReturned++;
+                campReturnFees += ns.returnFee;
+            }
+        }
+
+        const cpaOrder = campOrders > 0 ? Math.round(spend / campOrders) : 0;
+        const realCpa = campDelivered > 0 ? Math.round(spend / campDelivered) : 0;
+        const roas = spend > 0 ? Number((campRevenue / spend).toFixed(2)) : 0;
+        const netProfit = campRevenue - spend - campCogs - campDelivFees - campReturnFees;
+        const verdict = campDelivered === 0
+            ? (campOrders > 0 ? 'pending' : 'no_orders')
+            : (netProfit > 0 ? 'profitable' : 'loss');
+
+        return {
+            _id: camp._id,
+            name: camp.name || camp.productName || 'حملة إعلانية',
+            platform: camp.platform || 'Facebook',
+            productName: camp.productName || 'كل المتجر',
+            spend,
+            date: camp.date || '',
+            orders: campOrders,
+            delivered: campDelivered,
+            returned: campReturned,
+            cpaOrder,
+            realCpa,
+            revenue: campRevenue,
+            roas,
+            netProfit,
+            verdict
+        };
+    });
+
+    const overallRealCpa = countDelivered > 0 && totalAdSpend > 0 ? Math.round(totalAdSpend / countDelivered) : 0;
+    const overallRoas = totalAdSpend > 0 ? Number((deliveredRevenue / totalAdSpend).toFixed(2)) : 0;
+
     // طلبيات Shopify قيد التأكيد
     const shopifyPending = shopifyOrders.filter((o) => o.confirmationStatus === 'pending_confirmation').length;
     const shopifyConfirmed = shopifyOrders.filter((o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd').length;
@@ -243,7 +353,7 @@ function computeFinancialSummary({
 
     const grossProfit = deliveredRevenue - totalDeliveryFees - estimatedCogs;
     const netProfit = grossProfit - totalReturnFees - totalOperatingExpenses;
-    const cashboxBalance = totalCapitalIn + collectedRevenue + manualCashIn - totalDeliveryFees - totalReturnFees - totalOperatingExpenses - totalSupplierPurchases - totalWithdrawals;
+    const cashboxBalance = totalCapitalIn + collectedRevenue + totalDhdSettled + manualCashIn - totalDeliveryFees - totalReturnFees - totalOperatingExpenses - totalSupplierPurchases - totalWithdrawals;
 
     const wilayaStats = Object.values(wilayaStatsMap)
         .map((w) => {
@@ -283,6 +393,22 @@ function computeFinancialSummary({
             capitalIn: totalCapitalIn,
             manualCashIn,
             withdrawals: totalWithdrawals
+        },
+        dhdSettlement: {
+            grossDue: pendingDhdCash,
+            deliveryFeesOnUnpaid: pendingDhdDeliveryFees,
+            returnFeesTotal: totalReturnFees,
+            netExpected: netExpectedFromDhd,
+            totalSettled: totalDhdSettled,
+            remainingGross: remainingDhdGross,
+            remainingNet: remainingDhdNet,
+            unpaidOrders: unpaidDhdOrders.slice(0, 50)
+        },
+        ads: {
+            totalSpend: totalAdSpend,
+            overallRealCpa,
+            overallRoas,
+            campaigns: adReports
         },
         inventory: {
             productsCount: inventory.length,

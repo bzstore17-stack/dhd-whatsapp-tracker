@@ -251,6 +251,8 @@
             <p>صافي الربح الحقيقي، أموالك عند DHD، المصاريف، رأس المال، وأداء كل ولاية</p>
           </div>
           <div class="topbar-actions">
+            <button class="btn btn-info" onclick="openSettlementModal()">🏦 تسجيل دفعة DHD</button>
+            <button class="btn btn-warn" onclick="openAdModal()">📣 + حملة إعلانات</button>
             <button class="btn btn-danger" onclick="openExpenseModal()">+ تسجيل مصروف</button>
             <button class="btn btn-primary" onclick="openCapitalModal()">+ حركة صندوق / رأس مال</button>
           </div>
@@ -295,6 +297,62 @@
                 <tbody id="capitalBody"></tbody>
               </table>
             </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>🏦 تسوية أموال DHD (كشف الحساب والديون)</h3>
+            <button class="btn btn-sm btn-primary" onclick="openSettlementModal()">+ تسجيل دفعة / فيرمون من DHD</button>
+          </div>
+          <div id="dhdSettlementKpis" class="kpi-grid"></div>
+          <div class="grid-2">
+            <div>
+              <h4 style="margin:0 0 10px;font-size:14px;color:var(--muted)">📋 الطلبيات المسلّمة غير المحصّلة (عند DHD)</h4>
+              <div class="table-wrap">
+                <table style="min-width:440px">
+                  <thead><tr><th>التتبع</th><th>الزبون</th><th>الولاية</th><th>المبلغ</th><th>التوصيل</th><th>الصافي</th></tr></thead>
+                  <tbody id="unpaidDhdBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h4 style="margin:0 0 10px;font-size:14px;color:var(--muted)">💵 سجل الدفعات المقبوضة من DHD</h4>
+              <div class="table-wrap">
+                <table style="min-width:420px">
+                  <thead><tr><th>التاريخ</th><th>المرجع / ملاحظة</th><th>المبلغ</th><th></th></tr></thead>
+                  <tbody id="settlementsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>📣 حاسبة الإعلانات (CPA و ROAS الحقيقي بعد الروتور)</h3>
+            <button class="btn btn-sm btn-warn" onclick="openAdModal()">+ إضافة مصروف حملة إعلانية</button>
+          </div>
+          <div id="adsKpis" class="kpi-grid"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>الحملة / المنصة</th>
+                  <th>المنتج</th>
+                  <th>مصروف الإعلان</th>
+                  <th>الطلبيات</th>
+                  <th>المسلّمة / روتور</th>
+                  <th>CPA الإعلاني</th>
+                  <th>CPA الحقيقي (بعد الروتور)</th>
+                  <th>ROAS</th>
+                  <th>صافي الربح</th>
+                  <th>الحكم</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="adsBody"></tbody>
+            </table>
           </div>
         </div>
 
@@ -707,6 +765,81 @@
       <div class="modal-foot">
         <button type="button" class="btn" onclick="closeModal('capitalModal')">إلغاء</button>
         <button type="submit" class="btn btn-primary">حفظ</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settlementModal" class="modal">
+    <form id="settlementForm" method="dialog">
+      <div class="modal-head">
+        <h3>🏦 تسجيل دفعة / فيرمون مستلم من DHD</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('settlementModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>المبلغ المستلم (دج) *</label>
+            <input id="stlAmount" type="number" min="1" required class="input" placeholder="15000">
+          </div>
+          <div class="field">
+            <label>تاريخ الاستلام</label>
+            <input id="stlDate" type="date" class="input">
+          </div>
+          <div class="field full">
+            <label>رقم البوردورو / المرجع (اختياري)</label>
+            <input id="stlRef" class="input" placeholder="مثال: BRD-2026-12">
+          </div>
+          <div class="field full">
+            <label>ملاحظة</label>
+            <input id="stlNote" class="input" placeholder="مثال: دفعة طلبيات الأسبوع">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('settlementModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ الدفعة</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="adCampaignModal" class="modal">
+    <form id="adCampaignForm" method="dialog">
+      <div class="modal-head">
+        <h3>📣 + تسجيل حملة إعلانية (لحساب CPA & ROAS)</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('adCampaignModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>اسم الحملة *</label>
+            <input id="adName" class="input" required placeholder="مثال: حملة الرف العمودي 1">
+          </div>
+          <div class="field">
+            <label>المنصة</label>
+            <select id="adPlatform" class="input">
+              <option value="Facebook">Facebook Ads</option>
+              <option value="TikTok">TikTok Ads</option>
+              <option value="Instagram">Instagram Ads</option>
+              <option value="Google">Google Ads</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>المنتج المرتبط (للمقارنة الدقيقة)</label>
+            <input id="adProduct" class="input" list="productsDatalist" placeholder="اسم المنتج أو: كل المتجر">
+          </div>
+          <div class="field">
+            <label>مصروف الإعلان الإجمالي (دج) *</label>
+            <input id="adSpend" type="number" min="1" required class="input" placeholder="5000">
+          </div>
+          <div class="field full">
+            <label>التاريخ</label>
+            <input id="adDate" type="date" class="input">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('adCampaignModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ وحساب العائد</button>
       </div>
     </form>
   </dialog>

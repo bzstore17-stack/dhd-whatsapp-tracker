@@ -390,12 +390,14 @@ function renderQrPage() {
 }
 
 async function buildDashboardPayload() {
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, blacklist] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
         db.list('expenses'),
         db.list('capital_logs'),
+        db.list('dhd_settlements'),
+        db.list('ad_campaigns'),
         db.list('blacklist')
     ]);
 
@@ -405,6 +407,8 @@ async function buildDashboardPayload() {
         inventory,
         expenses,
         capitalLogs,
+        dhdSettlements,
+        adCampaigns,
         lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
     });
 
@@ -446,6 +450,8 @@ async function buildDashboardPayload() {
         stockMovements,
         expenses,
         capitalLogs,
+        dhdSettlements,
+        adCampaigns,
         blacklist
     };
 }
@@ -879,15 +885,62 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true });
         }
 
+        // تسوية أموال DHD (كشف الحساب والدفعات)
+        if (pathname === '/api/dhd-settlements' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const doc = {
+                _id: db.genId('stl'),
+                amount: Math.max(0, Number(b.amount) || 0),
+                reference: String(b.reference || '').trim(),
+                note: String(b.note || '').trim(),
+                date: b.date || new Date().toISOString().slice(0, 10),
+                createdAt: new Date().toISOString()
+            };
+            if (!doc.amount) return sendJson(res, 400, { error: 'المبلغ مطلوب' });
+            await db.upsert('dhd_settlements', doc);
+            return sendJson(res, 200, { ok: true, settlement: doc });
+        }
+        const stlMatch = pathname.match(/^\/api\/dhd-settlements\/([^/]+)$/);
+        if (stlMatch && req.method === 'DELETE') {
+            await db.remove('dhd_settlements', decodeURIComponent(stlMatch[1]));
+            return sendJson(res, 200, { ok: true });
+        }
+
+        // حاسبة الإعلانات (حملات Facebook / TikTok / Instagram)
+        if (pathname === '/api/ad-campaigns' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const doc = {
+                _id: db.genId('ad'),
+                name: String(b.name || '').trim() || 'حملة إعلانية',
+                platform: String(b.platform || 'Facebook').trim(),
+                productName: String(b.productName || 'كل المتجر').trim(),
+                spend: Math.max(0, Number(b.spend) || 0),
+                date: b.date || new Date().toISOString().slice(0, 10),
+                createdAt: new Date().toISOString()
+            };
+            if (!doc.spend) return sendJson(res, 400, { error: 'مصروف الإعلان مطلوب' });
+            await db.upsert('ad_campaigns', doc);
+            return sendJson(res, 200, { ok: true, campaign: doc });
+        }
+        const adMatch = pathname.match(/^\/api\/ad-campaigns\/([^/]+)$/);
+        if (adMatch && req.method === 'DELETE') {
+            await db.remove('ad_campaigns', decodeURIComponent(adMatch[1]));
+            return sendJson(res, 200, { ok: true });
+        }
+
         // الموظفان الذكيان (موظف المحاسبة + موظف تتبع الطلبيات)
         if ((pathname === '/api/agents/accounting' || pathname === '/api/agents/tracking') && req.method === 'POST') {
             const raw = await readRawBody(req);
             const { question, history } = JSON.parse(raw.toString('utf8') || '{}');
-            const [shopifyOrders, inventory, expenses, capitalLogs, blacklist] = await Promise.all([
+            const [shopifyOrders, inventory, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist] = await Promise.all([
                 db.list('shopify_orders'),
                 db.list('inventory'),
                 db.list('expenses'),
                 db.list('capital_logs'),
+                db.list('dhd_settlements'),
+                db.list('ad_campaigns'),
                 db.list('blacklist')
             ]);
             const summary = computeFinancialSummary({
@@ -896,6 +949,8 @@ const server = http.createServer(async (req, res) => {
                 inventory,
                 expenses,
                 capitalLogs,
+                dhdSettlements,
+                adCampaigns,
                 lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
             });
             const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
