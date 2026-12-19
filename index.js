@@ -1262,8 +1262,10 @@ async function startWhatsApp() {
                             if (appSettings.autoSendToDhdOnConfirm) {
                                 await dispatchOrderToDhd(pendingOrder);
                             } else {
-                                await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك *${pendingOrder.customerName}*! راح نجهزو طلبيتك ونبعثوهالك في أقرب وقت. 💚` }, { quoted: msg });
-                                await sendToAdmins(`✅ الزبون *${pendingOrder.customerName}* أكد الطلبية *${pendingOrder.shopifyOrderName}* (الإرسال التلقائي لـ DHD موقّف).`);
+                                await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك *${pendingOrder.customerName}*! تم تأكيد طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بنجاح وراح نجهزوها لك في أقرب وقت. 💚` }, { quoted: msg });
+                                await sendToAdmins(
+                                    `✅ *تم تأكيد طلبية من الزبون!*\n\n🛒 الطلب: *${pendingOrder.shopifyOrderName || pendingOrder.reference}*\n👤 الزبون: *${pendingOrder.customerName}* (${pendingOrder.phone})\n📍 ${pendingOrder.wilaya} - ${pendingOrder.commune}\n💰 المبلغ: *${Math.round(Number(pendingOrder.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة* (لم تُرسل لـ DHD — جاهزة في لوحة التحكم متى أردت إرسالها).`
+                                );
                             }
                             continue;
                         }

@@ -153,7 +153,7 @@ async function getSettings(defaults = {}) {
         storeName: 'BZ STORE',
         storeUrl: '',
         autoConfirmMessage: true,
-        autoSendToDhdOnConfirm: true,
+        autoSendToDhdOnConfirm: false,
         autoSendToDhdOnSms: false,
         defaultStopDesk: false,
         defaultWilayaFee: 600,
