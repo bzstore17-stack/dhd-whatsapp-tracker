@@ -143,10 +143,9 @@ function buildConfirmationMessage(order, storeName = 'BZ STORE') {
         .join('\n');
     const modeLabel = order.stopDesk ? 'استلام من مكتب DHD (Stop Desk)' : 'توصيل إلى المنزل';
     return (
-`مرحباً *${order.customerName}* 👋
+`عزيزنا الزبون *${order.customerName}* 👋
 
-شكراً لطلبك من متجر *${storeName}*! 🛍️
-استلمنا طلبيتك رقم *${order.shopifyOrderName || order.reference}*:
+لقد قمت بالتقدم بطلب من متجر *${storeName}* (رقم *${order.shopifyOrderName || order.reference}*):
 
 ${itemsLines || '• طلبية جديدة'}
 
@@ -155,11 +154,8 @@ ${itemsLines || '• طلبية جديدة'}
 🚚 التوصيل: *${modeLabel}*
 💰 المبلغ الإجمالي: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
 
-باش نبعثولك الطلبية مع *DHD Express*:
-✅ أرسل رقم *1* أو كلمة *نعم* لتأكيد الطلبية
-❌ أرسل رقم *2* أو كلمة *إلغاء* إذا حبيت تلغيها
-
-*(وإذا عندك أي تعديل في العنوان أو وقت الاتصال اكتبهولنا هنا)* 💚`
+قم بتأكيد الطلبية مرة أخرى وشكراً:
+✅ أرسل رقم *1* أو كلمة *نعم* لتأكيد الطلبية 💚`
     );
 }
 
