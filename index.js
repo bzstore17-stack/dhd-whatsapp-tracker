@@ -1044,6 +1044,17 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true });
         }
 
+        // إرسال رسالة واتساب مباشرة (للأدمن)
+        if (pathname === '/api/whatsapp/send' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const jid = formatWhatsAppNumber(b.phone);
+            const text = String(b.message || '').trim();
+            if (!jid || !text) return sendJson(res, 400, { error: 'رقم الهاتف أو الرسالة غير صالح' });
+            await sendWhatsAppMessage(jid, text);
+            return sendJson(res, 200, { ok: true, jid });
+        }
+
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not found');
     } catch (err) {
