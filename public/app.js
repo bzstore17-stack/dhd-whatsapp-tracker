@@ -347,6 +347,14 @@ function renderOverview() {
   document.getElementById('urgentAlertsBox').innerHTML = alerts.length > 0
     ? alerts.map(([cls, txt]) => `<div class="ledger-row"><span class="badge ${cls}" style="white-space:normal;text-align:right;line-height:1.5">${esc(txt)}</span></div>`).join('')
     : '<div class="empty">✅ كل شيء ممتاز! لا توجد تنبيهات عاجلة حالياً.</div>';
+
+  const actBox = document.getElementById('activityLogBox');
+  if (actBox) {
+    const acts = state.dashboard.activityLogs || [];
+    actBox.innerHTML = acts.length === 0
+      ? '<div class="empty">لا يوجد سجل نشاطات بعد.</div>'
+      : acts.map((a) => `<div class="ledger-row"><span><b>${esc(a.actor)}</b> — ${esc(a.action)}${a.details ? ` <span class="text-muted">(${esc(a.details)})</span>` : ''}</span><span class="text-muted" style="font-size:11.5px">${fmtDate(a.at)}</span></div>`).join('');
+  }
 }
 
 function renderOrders() {
@@ -371,7 +379,7 @@ function renderOrders() {
   };
 
   document.getElementById('shopifyOrdersBody').innerHTML = shFiltered.length === 0
-    ? '<tr><td colspan="8" class="empty">لا توجد طلبيات شوبيفاي في هذا القسم — يمكنك إضافة طلبية تجريبية أو ربط Webhook شوبيفاي.</td></tr>'
+    ? '<tr><td colspan="9" class="empty">لا توجد طلبيات شوبيفاي في هذا القسم — يمكنك إضافة طلبية تجريبية أو ربط Webhook شوبيفاي.</td></tr>'
     : shFiltered.map((o) => {
       const [cls, lbl] = shStatusBadge[o.confirmationStatus] || ['badge-slate', o.confirmationStatus];
       const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
@@ -392,13 +400,15 @@ function renderOrders() {
 
       const btns = [
         confirmSelect,
-        `<button class="btn btn-sm btn-info" onclick="shopifyAction('${oid}','resend')" title="إعادة إرسال واتساب">💬 واتساب</button>`,
-        `<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل كامل">✏️ تعديل</button>`,
+        `<button class="btn btn-sm btn-info" onclick="openWaChatModal('${oid}')" title="محادثة واتساب مباشرة">💬 محادثة</button>`,
+        `<button class="btn btn-sm" onclick="shopifyAction('${oid}','resend')" title="إعادة إرسال تأكيد">🔄</button>`,
+        `<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل كامل">✏️</button>`,
         `<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`,
         `<button class="btn btn-sm" onclick="shopifyAction('${oid}','delete')" title="حذف">🗑️</button>`
       ];
 
       return `<tr>
+        <td><input type="checkbox" class="ord-select-cb" value="${oid}" onchange="updateBulkSelectionBar()"></td>
         <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
         <td>
           <b>${esc(o.customerName)}</b>
@@ -637,7 +647,7 @@ function renderFinance() {
     </tr>`).join('');
 
   const caps = (state.dashboard.capitalLogs || []).slice().sort((a, b) => new Date(b.date) - new Date(a.date));
-  const capLabels = { capital_in: ['badge-green', 'رأس مال'], cod_collected: ['badge-info', 'قبض DHD'], withdrawal: ['badge-red', 'سحب'] };
+  const capLabels = { capital_in: ['badge-green', 'رأس مال'], cod_collected: ['badge-info', 'قبض DHD'], withdrawal: ['badge-red', 'سحب'], partner_withdrawal: ['badge-purple', 'سحب شريك'] };
   document.getElementById('capitalBody').innerHTML = caps.length === 0
     ? '<tr><td colspan="5" class="empty">لا توجد حركات صندوق مسجلة.</td></tr>'
     : caps.map((c) => {
@@ -651,6 +661,21 @@ function renderFinance() {
       </tr>`;
     }).join('');
 
+  // ===== حساب الشركاء =====
+  const partners = s.partners;
+  const partnersBox = document.getElementById('partnersKpis');
+  if (partners && partnersBox) {
+    const p1 = partners.partner1;
+    const p2 = partners.partner2;
+    partnersBox.innerHTML = [p1, p2].map((p, idx) => `
+      <div class="kpi-card" style="--kpi-color:${idx === 0 ? '#22c55e' : '#38bdf8'}">
+        <div class="kpi-label"><span>🤝 ${esc(p.name)} (${p.share}%)</span><span>${p.remaining >= 0 ? '💚' : '⚠️'}</span></div>
+        <div class="kpi-value ${p.remaining >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(p.remaining)}</div>
+        <div class="kpi-sub">المستحق: ${fmtMoney(p.entitled)} • المسحوب: ${fmtMoney(p.withdrawn)}</div>
+      </div>
+    `).join('');
+  }
+
   document.getElementById('wilayaBody').innerHTML = wilayaStats.length === 0
     ? '<tr><td colspan="7" class="empty">لا توجد بيانات ولايات بعد.</td></tr>'
     : wilayaStats.map((w) => `<tr>
@@ -662,6 +687,25 @@ function renderFinance() {
       <td><span class="badge ${w.successRate >= 70 ? 'badge-green' : (w.successRate >= 40 ? 'badge-amber' : 'badge-red')}">${w.successRate}%</span></td>
       <td><b>${fmtMoney(w.revenue)}</b></td>
     </tr>`).join('');
+
+  const prodBody = document.getElementById('productAnalyticsBody');
+  if (prodBody) {
+    const pStats = s.productStats || [];
+    prodBody.innerHTML = pStats.length === 0
+      ? '<tr><td colspan="6" class="empty">لا توجد بيانات منتجات كافية بعد.</td></tr>'
+      : pStats.map((p) => {
+        const closed = (p.sold || 0) + (p.returned || 0);
+        const rate = closed > 0 ? Math.round((p.sold / closed) * 100) : 0;
+        return `<tr>
+          <td><b>${esc(p.name)}</b></td>
+          <td class="text-green">${p.sold || 0}</td>
+          <td class="text-info">${p.inDelivery || 0}</td>
+          <td class="text-red">${p.returned || 0}</td>
+          <td><span class="badge ${rate >= 70 ? 'badge-green' : (rate >= 40 ? 'badge-amber' : 'badge-red')}">${rate}%</span></td>
+          <td><b>${fmtMoney(p.revenue || 0)}</b></td>
+        </tr>`;
+      }).join('');
+  }
 
   // ===== تسوية أموال DHD =====
   const stl = s.dhdSettlement || { grossDue: 0, deliveryFeesOnUnpaid: 0, returnFeesTotal: 0, netExpected: 0, totalSettled: 0, remainingGross: 0, remainingNet: 0, unpaidOrders: [] };
@@ -740,8 +784,20 @@ function renderSettingsAndBlacklist() {
   document.getElementById('setDefaultFee').value = st.defaultWilayaFee ?? 600;
   document.getElementById('setAutoConfirm').checked = Boolean(st.autoConfirmMessage);
   document.getElementById('setAutoDhd').checked = Boolean(st.autoSendToDhdOnConfirm);
+  document.getElementById('setAutoFollowUp').checked = st.autoFollowUp !== false;
+  document.getElementById('setFollowUpDelay').value = st.followUpDelayMinutes ?? 120;
+  document.getElementById('setPartner1Name').value = st.partner1Name || 'الشريك 1 (الأدمن الرئيسي)';
+  document.getElementById('setPartner1Share').value = st.partner1Share ?? 50;
+  document.getElementById('setPartner2Name').value = st.partner2Name || 'الشريك 2';
+  document.getElementById('setPartner2Share').value = st.partner2Share ?? 50;
   document.getElementById('setMetaAccountId').value = st.metaAdAccountId || '';
   document.getElementById('setMetaRate').value = st.metaCurrencyRate ?? 245;
+
+  const capPartnerSel = document.getElementById('capPartner');
+  if (capPartnerSel) {
+    capPartnerSel.options[0].textContent = st.partner1Name || 'الشريك 1';
+    capPartnerSel.options[1].textContent = st.partner2Name || 'الشريك 2';
+  }
 
   const bl = state.dashboard.blacklist || [];
   document.getElementById('blacklistBody').innerHTML = bl.length === 0
@@ -883,6 +939,73 @@ function openEditOrderModal(id, focusField = '') {
   if (focusField) {
     setTimeout(() => document.getElementById(focusField)?.focus(), 60);
   }
+}
+
+function toggleAllOrdersSelection(checked) {
+  document.querySelectorAll('.ord-select-cb').forEach((cb) => { cb.checked = checked; });
+  updateBulkSelectionBar();
+}
+
+function updateBulkSelectionBar() {
+  const checked = Array.from(document.querySelectorAll('.ord-select-cb:checked')).map((cb) => cb.value);
+  const bar = document.getElementById('bulkOrdersBar');
+  const cnt = document.getElementById('bulkSelectedCount');
+  if (bar) bar.style.display = checked.length > 0 ? 'flex' : 'none';
+  if (cnt) cnt.textContent = checked.length;
+}
+
+async function bulkShopifyAction(action, btn) {
+  const ids = Array.from(document.querySelectorAll('.ord-select-cb:checked')).map((cb) => cb.value);
+  if (ids.length === 0) return;
+  if (action === 'bulk-cancel' && !confirm(`هل أنت متأكد من إلغاء ${ids.length} طلبية؟`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(`/api/shopify-orders/${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ ids })
+    });
+    toast(res.message || '✅ تم التنفيذ');
+    const allCb = document.getElementById('selectAllOrders');
+    if (allCb) allCb.checked = false;
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openPartnerWithdrawalModal() {
+  document.getElementById('capitalForm').reset();
+  document.getElementById('capType').value = 'partner_withdrawal';
+  document.getElementById('capPartnerField').style.display = 'block';
+  openModal('capitalModal');
+}
+
+let currentWaChatOrder = null;
+function openWaChatModal(id) {
+  const o = (state.dashboard?.shopifyOrders || []).find((x) => String(x._id) === String(id));
+  if (!o) return;
+  currentWaChatOrder = o;
+  document.getElementById('waChatOrderId').value = o._id;
+  document.getElementById('waChatPhone').value = o.phone;
+  document.getElementById('waChatTitle').textContent = `${o.customerName} (${o.phone})`;
+  document.getElementById('waChatMsg').value = '';
+  openModal('waChatModal');
+}
+
+function fillWaTemplate(kind) {
+  const o = currentWaChatOrder;
+  if (!o) return;
+  const num = o.shopifyOrderName || o.reference || '';
+  const tr = o.dhdTracking || 'قيد الإنشاء';
+  const templates = {
+    confirm: `مرحباً ${o.customerName} 👋\nتذكير بتأكيد طلبيتك رقم *${num}* من متجر BZ STORE.\nأرسل رقم *1* أو كلمة *نعم* لتأكيد الإرسال مع DHD Express! 💚`,
+    tracking: `مرحباً ${o.customerName} 👋\nتم إرسال طلبيتك رقم *${num}* عبر شركة *DHD Express*.\n📦 رقم التتبع الخاص بك: *${tr}*\nشكراً لثقتك بنا! 💚`,
+    desk: `مرحباً ${o.customerName} 👋\nطلبيتك رقم *${tr}* متوفرة حالياً في مكتب DHD Express بولاية *${o.wilaya}*.\nيرجى التوجه لاستلامها وشكراً! 💚`,
+    address: `مرحباً ${o.customerName} 👋\nبخصوص طلبيتك رقم *${num}* (${o.wilaya} - ${o.commune})، يرجى تأكيد العنوان الدقيق لتسريع التوصيل مع الموزع! 💚`
+  };
+  document.getElementById('waChatMsg').value = templates[kind] || '';
 }
 
 function openOrderHistoryModal(id) {
@@ -1288,16 +1411,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('capitalForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      const capType = document.getElementById('capType').value;
       await api('/api/capital', {
         method: 'POST',
         body: JSON.stringify({
-          type: document.getElementById('capType').value,
+          type: capType,
+          partner: capType === 'partner_withdrawal' ? document.getElementById('capPartner').value : '',
           amount: Number(document.getElementById('capAmount').value) || 0,
           note: document.getElementById('capNote').value
         })
       });
       closeModal('capitalModal');
       toast('✅ تم حفظ حركة الصندوق');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('waChatForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/whatsapp/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          orderId: document.getElementById('waChatOrderId').value,
+          phone: document.getElementById('waChatPhone').value,
+          message: document.getElementById('waChatMsg').value.trim()
+        })
+      });
+      closeModal('waChatModal');
+      toast('✅ تم إرسال رسالة الواتساب للزبون');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });
@@ -1352,7 +1494,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       lowStockThreshold: Number(document.getElementById('setLowStock').value) || 5,
       defaultWilayaFee: Number(document.getElementById('setDefaultFee').value) || 600,
       autoConfirmMessage: document.getElementById('setAutoConfirm').checked,
-      autoSendToDhdOnConfirm: document.getElementById('setAutoDhd').checked
+      autoSendToDhdOnConfirm: document.getElementById('setAutoDhd').checked,
+      autoFollowUp: document.getElementById('setAutoFollowUp').checked,
+      followUpDelayMinutes: Number(document.getElementById('setFollowUpDelay').value) || 120,
+      partner1Name: document.getElementById('setPartner1Name').value.trim() || 'الشريك 1',
+      partner1Share: Number(document.getElementById('setPartner1Share').value) || 50,
+      partner2Name: document.getElementById('setPartner2Name').value.trim() || 'الشريك 2',
+      partner2Share: Number(document.getElementById('setPartner2Share').value) || 50
     };
     const pin = document.getElementById('setPin').value.trim();
     if (pin) body.dashboardPin = pin;

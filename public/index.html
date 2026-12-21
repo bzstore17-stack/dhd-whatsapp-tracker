@@ -114,6 +114,13 @@
             <div id="urgentAlertsBox"></div>
           </div>
         </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>📜 سجل نشاط الفريق (من قام بماذا)</h3>
+          </div>
+          <div id="activityLogBox" class="ledger-list" style="max-height:260px;overflow-y:auto"></div>
+        </div>
       </section>
 
       <!-- ===== 2. الطلبيات والتأكيد ===== -->
@@ -144,10 +151,16 @@
             <button class="chip" data-sh-filter="dhd_error">خطأ في DHD</button>
             <button class="chip" data-sh-filter="cancelled">ملغاة</button>
           </div>
+          <div id="bulkOrdersBar" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:10px;background:var(--info-dim);border:1px solid rgba(56,189,248,0.35);border-radius:10px">
+            <span>✅ تم تحديد <b id="bulkSelectedCount">0</b> طلبية</span>
+            <button type="button" class="btn btn-sm btn-primary" onclick="bulkShopifyAction('bulk-dhd', this)">🚚 إرسال المحددة لـ DHD</button>
+            <button type="button" class="btn btn-sm btn-danger" onclick="bulkShopifyAction('bulk-cancel', this)">❌ إلغاء المحددة</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
+                  <th style="width:32px"><input id="selectAllOrders" type="checkbox" onchange="toggleAllOrdersSelection(this.checked)" title="تحديد الكل"></th>
                   <th>الرقم</th>
                   <th>الزبون والهاتف</th>
                   <th>الولاية / البلدية</th>
@@ -413,14 +426,36 @@
         </div>
 
         <div class="panel">
-          <div class="panel-header"><h3>🏙️ ربحية وأداء الولايات</h3></div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>الولاية</th><th>الكل</th><th>مسلّمة</th><th>قيد التوصيل</th><th>روتور/ملغاة</th><th>نسبة النجاح</th><th>المبيعات</th></tr>
-              </thead>
-              <tbody id="wilayaBody"></tbody>
-            </table>
+          <div class="panel-header">
+            <h3>🤝 حساب الشركاء وتقسيم الأرباح</h3>
+            <button class="btn btn-sm btn-primary" onclick="openPartnerWithdrawalModal()">+ تسجيل سحب شريك</button>
+          </div>
+          <div id="partnersKpis" class="kpi-grid"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>🏙️ ربحية وأداء الـ 58 ولاية</h3></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>الولاية</th><th>الكل</th><th>مسلّمة</th><th>قيد التوصيل</th><th>روتور/ملغاة</th><th>نسبة النجاح</th><th>المبيعات</th></tr>
+                </thead>
+                <tbody id="wilayaBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h3>📦 أداء المنتجات (المسلّم مقابل الروتور)</h3></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>المنتج</th><th>مباعة (مسلمة)</th><th>في الطريق</th><th>روتور</th><th>نسبة النجاح</th><th>المبيعات</th></tr>
+                </thead>
+                <tbody id="productAnalyticsBody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -573,6 +608,29 @@
                 <label>سعر الصرف (1 دولار/يورو بالدينار لتحويل مصروف Meta)</label>
                 <input id="setMetaRate" type="number" min="1" class="input" value="245">
               </div>
+              <div class="field">
+                <label>تأخير التذكير التلقائي للطلبيات المعلقة (بالدقائق)</label>
+                <input id="setFollowUpDelay" type="number" min="15" class="input" value="120">
+              </div>
+              <div class="field full" style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+                <label>🤝 إعدادات الشركاء وتقسيم الأرباح (%)</label>
+              </div>
+              <div class="field">
+                <label>اسم الشريك 1</label>
+                <input id="setPartner1Name" class="input" placeholder="الشريك 1">
+              </div>
+              <div class="field">
+                <label>نسبة الشريك 1 (%)</label>
+                <input id="setPartner1Share" type="number" min="0" max="100" class="input" value="50">
+              </div>
+              <div class="field">
+                <label>اسم الشريك 2</label>
+                <input id="setPartner2Name" class="input" placeholder="الشريك 2">
+              </div>
+              <div class="field">
+                <label>نسبة الشريك 2 (%)</label>
+                <input id="setPartner2Share" type="number" min="0" max="100" class="input" value="50">
+              </div>
             </div>
 
             <div style="margin:14px 0">
@@ -589,6 +647,13 @@
                   <div class="text-muted" style="font-size:12px">ينشئ الطرد في DHD ويخصم الكمية من مخزون المحل تلقائياً</div>
                 </div>
                 <input id="setAutoDhd" type="checkbox">
+              </label>
+              <label class="toggle-row">
+                <div>
+                  <b>التذكير التلقائي للطلبيات المعلقة (Auto Follow-Up)</b>
+                  <div class="text-muted" style="font-size:12px">يعاود يبعث رسالة تذكير للزبون إذا ما ردش بعد المدة المحددة</div>
+                </div>
+                <input id="setAutoFollowUp" type="checkbox">
               </label>
             </div>
 
@@ -818,10 +883,18 @@
         <div class="form-grid">
           <div class="field">
             <label>النوع</label>
-            <select id="capType" class="input">
+            <select id="capType" class="input" onchange="document.getElementById('capPartnerField').style.display=this.value==='partner_withdrawal'?'block':'none'">
               <option value="capital_in">💵 إضافة رأس مال</option>
               <option value="cod_collected">📥 قبض مستحقات DHD يدوياً</option>
               <option value="withdrawal">📤 سحب شخصي / أرباح</option>
+              <option value="partner_withdrawal">🤝 سحب شريك من الأرباح</option>
+            </select>
+          </div>
+          <div class="field" id="capPartnerField" style="display:none">
+            <label>الشريك</label>
+            <select id="capPartner" class="input">
+              <option value="partner1">الشريك 1</option>
+              <option value="partner2">الشريك 2</option>
             </select>
           </div>
           <div class="field">
@@ -1033,6 +1106,36 @@
     <option value="ثلاثاء">
     <option value="السمانة الجاية">
   </datalist>
+
+  <dialog id="waChatModal" class="modal">
+    <form id="waChatForm" method="dialog">
+      <div class="modal-head">
+        <h3>💬 محادثة واتساب مباشرة — <span id="waChatTitle"></span></h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('waChatModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="waChatOrderId">
+        <input type="hidden" id="waChatPhone">
+        <div class="field" style="margin-bottom:10px">
+          <label>قوالب سريعة بضغطة زر:</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm btn-primary" onclick="fillWaTemplate('confirm')">✅ طلب تأكيد</button>
+            <button type="button" class="btn btn-sm btn-info" onclick="fillWaTemplate('tracking')">📦 إرسال التتبع</button>
+            <button type="button" class="btn btn-sm btn-warn" onclick="fillWaTemplate('desk')">🏢 تذكير مكتب DHD</button>
+            <button type="button" class="btn btn-sm" onclick="fillWaTemplate('address')">📍 تأكيد العنوان</button>
+          </div>
+        </div>
+        <div class="field full">
+          <label>نص الرسالة</label>
+          <textarea id="waChatMsg" class="input" rows="5" required placeholder="اكتب رسالتك للزبون هنا..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('waChatModal')">إغلاق</button>
+        <button type="submit" class="btn btn-primary">📨 إرسال عبر واتساب</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toastContainer" class="toast-container"></div>
   <script src="/app.js"></script>

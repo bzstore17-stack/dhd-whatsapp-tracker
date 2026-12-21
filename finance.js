@@ -70,6 +70,7 @@ function computeFinancialSummary({
     capitalLogs = [],
     dhdSettlements = [],
     adCampaigns = [],
+    settings = {},
     lowStockThreshold = 5
 }) {
     let deliveredRevenue = 0;
@@ -223,7 +224,7 @@ function computeFinancialSummary({
     for (const c of capitalLogs) {
         const amt = Number(c.amount) || 0;
         if (c.type === 'capital_in') totalCapitalIn += amt;
-        else if (c.type === 'withdrawal') totalWithdrawals += amt;
+        else if (c.type === 'withdrawal' || c.type === 'partner_withdrawal') totalWithdrawals += amt;
         else if (c.type === 'cod_collected') manualCashIn += amt;
     }
 
@@ -397,6 +398,27 @@ function computeFinancialSummary({
     const netProfit = grossProfit - totalReturnFees - totalOperatingExpenses;
     const cashboxBalance = totalCapitalIn + collectedRevenue + totalDhdSettled + manualCashIn - totalDeliveryFees - totalReturnFees - totalOperatingExpenses - totalSupplierPurchases - totalWithdrawals;
 
+    // حساب الشركاء وتقسيم الأرباح
+    const p1Share = Math.min(100, Math.max(0, Number(settings.partner1Share ?? 50)));
+    const p2Share = Math.min(100, Math.max(0, Number(settings.partner2Share ?? (100 - p1Share))));
+    const p1Name = String(settings.partner1Name || 'الشريك 1').trim();
+    const p2Name = String(settings.partner2Name || 'الشريك 2').trim();
+    let p1Withdrawn = 0;
+    let p2Withdrawn = 0;
+    for (const c of capitalLogs) {
+        if (c.type === 'partner_withdrawal' || (c.type === 'withdrawal' && c.partner)) {
+            const amt = Number(c.amount) || 0;
+            if (c.partner === 'partner1') p1Withdrawn += amt;
+            else if (c.partner === 'partner2') p2Withdrawn += amt;
+        }
+    }
+    const p1Entitled = Math.round((netProfit * p1Share) / 100);
+    const p2Entitled = Math.round((netProfit * p2Share) / 100);
+    const partners = {
+        partner1: { name: p1Name, share: p1Share, entitled: p1Entitled, withdrawn: p1Withdrawn, remaining: p1Entitled - p1Withdrawn },
+        partner2: { name: p2Name, share: p2Share, entitled: p2Entitled, withdrawn: p2Withdrawn, remaining: p2Entitled - p2Withdrawn }
+    };
+
     const wilayaStats = Object.values(wilayaStatsMap)
         .map((w) => {
             const closed = w.delivered + w.returned;
@@ -485,7 +507,8 @@ function computeFinancialSummary({
             dhdError: shopifyDhdError
         },
         wilayaStats,
-        productStats
+        productStats,
+        partners
     };
 }
 

@@ -464,8 +464,53 @@ function renderQrPage() {
     `;
 }
 
+async function logActivity(actor, action, details = '') {
+    try {
+        await db.upsert('activity_logs', {
+            _id: db.genId('act'),
+            actor: String(actor || 'الإدارة'),
+            action: String(action || ''),
+            details: String(details || ''),
+            at: new Date().toISOString()
+        });
+    } catch (e) {}
+}
+
+async function runAutoFollowUpCycle() {
+    if (!appSettings.autoFollowUp || !isConnected) return 0;
+    const delayMs = Math.max(15, Number(appSettings.followUpDelayMinutes) || 120) * 60 * 1000;
+    const now = Date.now();
+    const shOrders = await db.list('shopify_orders');
+    let sent = 0;
+    for (const o of shOrders) {
+        if (o.confirmationStatus !== 'pending_confirmation' || o.followUpSentAt) continue;
+        const baseTs = new Date(o.lastConfirmSentAt || o.createdAt || 0).getTime();
+        if (!baseTs || (now - baseTs) < delayMs) continue;
+        const waId = formatWhatsAppNumber(o.phone);
+        if (!waId) continue;
+        const reminderMsg =
+`مرحباً *${o.customerName}* 👋
+
+تذكير لطيف بخصوص طلبيتك رقم *${o.shopifyOrderName || o.reference}* من متجر *${getStoreName()}* (${(o.items || []).map((i) => i.name).join('، ')} — *${Math.round(Number(o.totalAmount) || 0).toLocaleString()} دج*).
+
+مازال ما وصلناش تأكيدك، إذا مازلت مهتم أرسل رقم *1* أو كلمة *نعم* باش نبعثوهالك مع DHD Express! 💚
+_(وإذا حاب تلغيها أرسل كلمة *إلغاء*)_`;
+        try {
+            await sendWhatsAppMessage(waId, reminderMsg);
+            o.followUpSentAt = new Date().toISOString();
+            o.confirmAttempts = (Number(o.confirmAttempts) || 0) + 1;
+            o.updatedAt = o.followUpSentAt;
+            o.history = [...(o.history || []), { at: o.followUpSentAt, event: 'تم إرسال تذكير تلقائي للطلبية المعلقة' }];
+            await db.upsert('shopify_orders', o);
+            sent++;
+        } catch (e) {}
+    }
+    if (sent > 0) console.log(`⏰ ✅ تم إرسال ${sent} تذكير تلقائي لطلبيات معلّقة`);
+    return sent;
+}
+
 async function buildDashboardPayload() {
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -473,7 +518,8 @@ async function buildDashboardPayload() {
         db.list('capital_logs'),
         db.list('dhd_settlements'),
         db.list('ad_campaigns'),
-        db.list('blacklist')
+        db.list('blacklist'),
+        db.list('activity_logs')
     ]);
 
     const summary = computeFinancialSummary({
@@ -484,6 +530,7 @@ async function buildDashboardPayload() {
         capitalLogs,
         dhdSettlements,
         adCampaigns,
+        settings: appSettings,
         lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
     });
 
@@ -501,10 +548,21 @@ async function buildDashboardPayload() {
         defaultWilayaFee: appSettings.defaultWilayaFee ?? 600,
         autoConfirmMessage: Boolean(appSettings.autoConfirmMessage),
         autoSendToDhdOnConfirm: Boolean(appSettings.autoSendToDhdOnConfirm),
+        autoFollowUp: appSettings.autoFollowUp !== false,
+        followUpDelayMinutes: appSettings.followUpDelayMinutes ?? 120,
+        partner1Name: appSettings.partner1Name || 'الشريك 1 (الأدمن الرئيسي)',
+        partner1Share: appSettings.partner1Share ?? 50,
+        partner2Name: appSettings.partner2Name || 'الشريك 2',
+        partner2Share: appSettings.partner2Share ?? 50,
         metaAdAccountId: appSettings.metaAdAccountId || '',
         metaCurrencyRate: appSettings.metaCurrencyRate ?? 245,
         metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config))
     };
+
+    const sortedActivity = activityLogs
+        .slice()
+        .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0))
+        .slice(0, 50);
 
     return {
         status: {
@@ -530,7 +588,8 @@ async function buildDashboardPayload() {
         capitalLogs,
         dhdSettlements,
         adCampaigns,
-        blacklist
+        blacklist,
+        activityLogs: sortedActivity
     };
 }
 
@@ -887,6 +946,46 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
+        // إجراءات جماعية على طلبيات شوبيفاي (Bulk Send DHD / Cancel)
+        if (pathname === '/api/shopify-orders/bulk-dhd' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const { ids } = JSON.parse(raw.toString('utf8') || '{}');
+            const list = Array.isArray(ids) ? ids : [];
+            let okCount = 0;
+            let failCount = 0;
+            for (const id of list) {
+                const order = await db.get('shopify_orders', id);
+                if (!order || order.confirmationStatus === 'sent_to_dhd') continue;
+                order.confirmationStatus = 'confirmed';
+                order.updatedAt = new Date().toISOString();
+                order.history = [...(order.history || []), { at: order.updatedAt, event: 'تأكيد جماعي وإرسال إلى DHD' }];
+                await db.upsert('shopify_orders', order);
+                const r = await dispatchOrderToDhd(order);
+                if (r.ok) okCount++;
+                else failCount++;
+            }
+            await logActivity('الفريق', 'إرسال جماعي إلى DHD', `نجح: ${okCount} | فشل: ${failCount}`);
+            return sendJson(res, 200, { ok: true, okCount, failCount, message: `🚚 تم إرسال ${okCount} طلبية لـ DHD${failCount > 0 ? ` (تعذر ${failCount})` : ''}` });
+        }
+
+        if (pathname === '/api/shopify-orders/bulk-cancel' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const { ids } = JSON.parse(raw.toString('utf8') || '{}');
+            const list = Array.isArray(ids) ? ids : [];
+            let count = 0;
+            for (const id of list) {
+                const order = await db.get('shopify_orders', id);
+                if (!order) continue;
+                order.confirmationStatus = 'cancelled';
+                order.updatedAt = new Date().toISOString();
+                order.history = [...(order.history || []), { at: order.updatedAt, event: 'إلغاء جماعي من لوحة التحكم' }];
+                await db.upsert('shopify_orders', order);
+                count++;
+            }
+            await logActivity('الفريق', 'إلغاء جماعي للطلبيات', `عدد الطلبيات: ${count}`);
+            return sendJson(res, 200, { ok: true, count, message: `❌ تم إلغاء ${count} طلبية` });
+        }
+
         // تعديل بيانات طلبية شوبيفاي / الحالة / التتبع / الجدولة
         const shPutMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)$/);
         if (shPutMatch && req.method === 'PUT') {
@@ -966,6 +1065,7 @@ const server = http.createServer(async (req, res) => {
             order.updatedAt = new Date().toISOString();
             if (events.length > 0) {
                 order.history = [...(order.history || []), { at: order.updatedAt, event: events.join(' • ') }];
+                await logActivity('الفريق', `تعديل طلبية ${order.shopifyOrderName || order.reference}`, events.join(' • '));
             }
             await db.upsert('shopify_orders', order);
             return sendJson(res, 200, { ok: true, order, message: '✅ تم حفظ تعديلات الطلبية' });
@@ -1119,19 +1219,21 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true });
         }
 
-        // حركة الصندوق / رأس المال
+        // حركة الصندوق / رأس المال / مسحوبات الشركاء
         if (pathname === '/api/capital' && req.method === 'POST') {
             const raw = await readRawBody(req);
             const b = JSON.parse(raw.toString('utf8') || '{}');
             const cap = {
                 _id: db.genId('cap'),
-                type: ['capital_in', 'cod_collected', 'withdrawal'].includes(b.type) ? b.type : 'capital_in',
+                type: ['capital_in', 'cod_collected', 'withdrawal', 'partner_withdrawal'].includes(b.type) ? b.type : 'capital_in',
+                partner: b.partner ? String(b.partner) : '',
                 amount: Math.max(0, Number(b.amount) || 0),
                 note: String(b.note || '').trim(),
                 date: b.date || new Date().toISOString().slice(0, 10),
                 createdAt: new Date().toISOString()
             };
             await db.upsert('capital_logs', cap);
+            await logActivity('الإدارة', cap.type === 'partner_withdrawal' ? 'تسجيل سحب شريك' : 'حركة صندوق', `${cap.amount} دج — ${cap.note || cap.partner || cap.type}`);
             return sendJson(res, 200, { ok: true, entry: cap });
         }
         const capMatch = pathname.match(/^\/api\/capital\/([^/]+)$/);
@@ -1274,8 +1376,14 @@ const server = http.createServer(async (req, res) => {
                 lowStockThreshold: Math.max(0, parseInt(b.lowStockThreshold, 10) || 5),
                 defaultWilayaFee: Math.max(0, Number(b.defaultWilayaFee) || 600),
                 autoConfirmMessage: Boolean(b.autoConfirmMessage),
-                autoSendToDhdOnConfirm: Boolean(b.autoSendToDhdOnConfirm)
+                autoSendToDhdOnConfirm: Boolean(b.autoSendToDhdOnConfirm),
+                autoFollowUp: b.autoFollowUp !== undefined ? Boolean(b.autoFollowUp) : (appSettings.autoFollowUp !== false),
+                followUpDelayMinutes: b.followUpDelayMinutes !== undefined ? Math.max(15, Number(b.followUpDelayMinutes) || 120) : (appSettings.followUpDelayMinutes ?? 120)
             };
+            if (b.partner1Name !== undefined) patch.partner1Name = String(b.partner1Name).trim() || 'الشريك 1';
+            if (b.partner1Share !== undefined) patch.partner1Share = Math.min(100, Math.max(0, Number(b.partner1Share) || 50));
+            if (b.partner2Name !== undefined) patch.partner2Name = String(b.partner2Name).trim() || 'الشريك 2';
+            if (b.partner2Share !== undefined) patch.partner2Share = Math.min(100, Math.max(0, Number(b.partner2Share) || 50));
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
             }
@@ -1289,6 +1397,7 @@ const server = http.createServer(async (req, res) => {
                 patch.metaCurrencyRate = Math.max(1, Number(b.metaCurrencyRate) || 245);
             }
             appSettings = await db.saveSettings(patch);
+            await logActivity('الإدارة', 'تحديث إعدادات النظام', patch.storeName);
             return sendJson(res, 200, { ok: true });
         }
 
@@ -1300,6 +1409,14 @@ const server = http.createServer(async (req, res) => {
             const text = String(b.message || '').trim();
             if (!jid || !text) return sendJson(res, 400, { error: 'رقم الهاتف أو الرسالة غير صالح' });
             await sendWhatsAppMessage(jid, text);
+            if (b.orderId) {
+                const ord = await db.get('shopify_orders', b.orderId);
+                if (ord) {
+                    ord.history = [...(ord.history || []), { at: new Date().toISOString(), event: `إرسال رسالة واتساب مباشرة: "${text.slice(0, 60)}"` }];
+                    await db.upsert('shopify_orders', ord);
+                }
+            }
+            await logActivity('الفريق', `إرسال رسالة واتساب إلى ${b.phone}`, text.slice(0, 50));
             return sendJson(res, 200, { ok: true, jid });
         }
 
@@ -1400,11 +1517,12 @@ async function startWhatsApp() {
             if (!intervalsStarted) {
                 intervalsStarted = true;
 
-                // ✅ فحص مستمر كل 5 دقائق
+                // ✅ فحص مستمر كل 5 دقائق + تذكير المعلّقين
                 setInterval(async () => {
                     if (isConnected) {
                         console.log('\n🔄 [فحص دوري] جاري البحث عن طلبيات جديدة...');
                         await checkAndNotifyOrders();
+                        await runAutoFollowUpCycle();
                     }
                 }, 5 * 60 * 1000);
 

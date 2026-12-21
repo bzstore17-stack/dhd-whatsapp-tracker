@@ -16,6 +16,7 @@ const COLLECTIONS = [
     'dhd_settlements',
     'ad_campaigns',
     'blacklist',
+    'activity_logs',
     'settings'
 ];
 
@@ -164,6 +165,12 @@ async function getSettings(defaults = {}) {
         metaAdsToken: '',
         metaAdAccountId: '',
         metaCurrencyRate: 245,
+        autoFollowUp: true,
+        followUpDelayMinutes: 120,
+        partner1Name: 'الشريك 1 (الأدمن الرئيسي)',
+        partner1Share: 50,
+        partner2Name: 'الشريك 2',
+        partner2Share: 50,
         ...defaults,
         ...(doc || {})
     };
