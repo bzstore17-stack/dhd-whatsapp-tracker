@@ -46,6 +46,7 @@ function parseShopifyOrder(payload, settings = {}) {
         shipping.phone ||
         payload?.phone ||
         customer.phone ||
+        customer.default_address?.phone ||
         billing.phone ||
         getNoteAttr(payload, ['phone', 'tel', 'هاتف', 'رقم']) ||
         ''
@@ -54,11 +55,13 @@ function parseShopifyOrder(payload, settings = {}) {
     const rawWilaya =
         getNoteAttr(payload, ['wilaya', 'ولاية', 'province', 'state']) ||
         shipping.province ||
+        customer.default_address?.province ||
         billing.province ||
         '';
     const rawCommune =
         getNoteAttr(payload, ['commune', 'بلدية', 'city', 'مدينة']) ||
         shipping.city ||
+        customer.default_address?.city ||
         billing.city ||
         '';
     const rawAddress =
@@ -228,20 +231,21 @@ _(أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب �
 
 function parseShopifyDraftOrder(payload, settings = {}) {
     const order = parseShopifyOrder(payload, settings);
-    const draftId = String(payload?.id || Date.now());
-    const draftName = String(payload?.name || `#D-${draftId.slice(-4)}`);
+    const isCheckout = Boolean(payload?.cart_token || payload?.abandoned_checkout_url || payload?.token);
+    const draftId = String(payload?.id || payload?.token || Date.now());
+    const draftName = String(payload?.name || `#${isCheckout ? 'CHK' : 'D'}-${draftId.slice(-4)}`);
     return {
         ...order,
         _id: `sh_draft_${draftId}`,
-        source: 'shopify_draft',
+        source: isCheckout ? 'shopify_checkout' : 'shopify_draft',
         isDraft: true,
         draftOrderId: draftId,
-        draftStatus: String(payload?.status || 'open'),
+        draftStatus: String(payload?.status || (payload?.completed_at ? 'completed' : 'open')),
         shopifyOrderName: draftName,
         reference: draftName.replace('#', 'DRF-'),
         confirmationStatus: 'draft_pending',
         history: [
-            { at: new Date().toISOString(), event: 'استلام طلبية مسودة (Draft Order) من شوبيفاي' }
+            { at: new Date().toISOString(), event: isCheckout ? 'استلام سلة متروكة / Checkout من شوبيفاي' : 'استلام طلبية مسودة (Draft Order) من شوبيفاي' }
         ]
     };
 }

@@ -342,12 +342,38 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
 }
 
 async function handleIncomingDraftOrder(draftPayload) {
-    if (!draftPayload || draftPayload.status === 'completed') {
+    if (!draftPayload || draftPayload.status === 'completed' || draftPayload.completed_at) {
         return { skipped: true };
     }
     const draftOrder = parseShopifyDraftOrder(draftPayload, appSettings);
     const existing = await db.get('shopify_orders', draftOrder._id);
-    if (existing) return { duplicate: true, order: existing };
+    if (existing) {
+        // إذا وصل تحديث (draft_orders/update أو checkouts/update) فيه رقم الهاتف أو العنوان بعد ما كان فارغاً
+        const gotNewPhone = !existing.phone && draftOrder.phone;
+        if (!gotNewPhone) return { duplicate: true, order: existing };
+        existing.customerName = draftOrder.customerName || existing.customerName;
+        existing.phone = draftOrder.phone;
+        existing.wilayaId = draftOrder.wilayaId;
+        existing.wilaya = draftOrder.wilaya;
+        existing.commune = draftOrder.commune;
+        existing.adresse = draftOrder.adresse;
+        existing.items = draftOrder.items?.length ? draftOrder.items : existing.items;
+        existing.totalAmount = draftOrder.totalAmount || existing.totalAmount;
+        existing.updatedAt = new Date().toISOString();
+        await db.upsert('shopify_orders', existing);
+        if (appSettings.autoRecoverDrafts !== false && isConnected && !existing.lastConfirmSentAt) {
+            const waId = formatWhatsAppNumber(existing.phone);
+            if (waId) {
+                try {
+                    await sendWhatsAppMessage(waId, buildDraftRecoveryMessage(existing, getStoreName()));
+                    existing.lastConfirmSentAt = new Date().toISOString();
+                    existing.history = [...(existing.history || []), { at: existing.lastConfirmSentAt, event: 'تم إرسال رسالة استرجاع المسودة بعد تحديث الهاتف' }];
+                    await db.upsert('shopify_orders', existing);
+                } catch (e) {}
+            }
+        }
+        return { ok: true, updated: true, order: existing };
+    }
 
     const phoneNorm = db.normalizePhoneDigits(draftOrder.phone);
     if (phoneNorm) {
@@ -374,7 +400,7 @@ async function handleIncomingDraftOrder(draftPayload) {
     }
 
     await sendToAdmins(
-        `📝 *طلبية مسودة (Draft Order) في Shopify!*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}* (${draftOrder.phone || 'بدون رقم'})\n📍 ${draftOrder.wilaya} - ${draftOrder.commune}\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*\n${waSent ? '📨 تم إرسال رسالة استرجاع للزبون في الواتساب.' : '⏳ بانتظار المراجعة من لوحة التحكم.'}`
+        `📝 *طلبية مسودة / غير مكتملة في Shopify!*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}* (${draftOrder.phone || 'بدون رقم بعد'})\n📍 ${draftOrder.wilaya} - ${draftOrder.commune}\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*\n${waSent ? '📨 تم إرسال رسالة استرجاع للزبون في الواتساب.' : '⏳ بانتظار المراجعة من لوحة التحكم.'}`
     ).catch(() => {});
 
     return { ok: true, order: draftOrder, waSent };
@@ -730,8 +756,8 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        // 📝 Shopify Webhook (draft_orders/create & draft_orders/update)
-        if (pathname === '/webhooks/shopify/draft-orders' && req.method === 'POST') {
+        // 📝 Shopify Webhook (draft_orders/create, draft_orders/update, checkouts/create, checkouts/update)
+        if ((pathname === '/webhooks/shopify/draft-orders' || pathname === '/webhooks/shopify/checkouts') && req.method === 'POST') {
             const rawBody = await readRawBody(req);
             const secret = process.env.SHOPIFY_WEBHOOK_SECRET || '';
             const hmacHeader = req.headers['x-shopify-hmac-sha256'];
