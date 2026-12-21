@@ -94,10 +94,45 @@ function parseShopifyOrder(payload, settings = {}) {
         payload?.shipping_lines?.[0]?.price ||
         0
     ) || 0;
-    const deliveryFee = shopifyShipping > 0
-        ? shopifyShipping
-        : getDeliveryFee(wilayaId, stopDesk, settings.defaultWilayaFee || 600);
-    const totalPrice = parseFloat(payload?.total_price || 0) || (subtotal + deliveryFee);
+
+    // تسعيرة المنتجات الحقيقية وقواعد التوصيل
+    const combinedNames = items.map((i) => `${i.name} ${i.variant} ${i.sku}`).join(' ').toLowerCase();
+    const isPorteChaussures = /porte[\s-]?chaussure|حامل[ةه]?\s*الأحذي[ةه]|خزان[ةه]?\s*أحذي[ةه]|احذي[ةه]/i.test(combinedNames);
+    const isRacks = /رفوف\s*تنظيم|الرف\s*العمودي|رف\s*تنظيم/i.test(combinedNames);
+
+    let realSubtotal = subtotal;
+    let freeDelivery = false;
+    let deliveryByWilaya = isRacks;
+
+    if (isPorteChaussures) {
+        freeDelivery = true;
+        let computed = 0;
+        let overridden = false;
+        for (const it of items) {
+            const label = `${it.name} ${it.variant} ${it.sku}`.toLowerCase();
+            if (/5|خمس|cinq/.test(label)) {
+                it.price = 25000;
+                computed += 25000 * it.qty;
+                overridden = true;
+            } else if (/3|ثلاث|trois/.test(label)) {
+                it.price = 19500;
+                computed += 19500 * it.qty;
+                overridden = true;
+            } else {
+                computed += (it.price || 19500) * it.qty;
+            }
+        }
+        if (overridden || computed > 0) realSubtotal = computed;
+    }
+
+    const deliveryFee = freeDelivery
+        ? 0
+        : (shopifyShipping > 0
+            ? shopifyShipping
+            : getDeliveryFee(wilayaId, stopDesk, settings.defaultWilayaFee || 600));
+    const totalPrice = freeDelivery
+        ? realSubtotal
+        : (parseFloat(payload?.total_price || 0) || (realSubtotal + deliveryFee));
 
     const orderName = String(payload?.name || `#${payload?.order_number || payload?.id || Date.now()}`);
     const shopifyId = String(payload?.id || `local_${Date.now()}`);
@@ -127,9 +162,12 @@ function parseShopifyOrder(payload, settings = {}) {
         adresse: String(rawAddress || `${commune} - ${wilayaName}`).trim(),
         stopDesk,
         items,
-        subtotal,
+        subtotal: realSubtotal,
         deliveryFee,
+        freeDelivery,
+        deliveryByWilaya,
         totalAmount: totalPrice,
+        confirmToken: crypto.randomBytes(8).toString('hex'),
         note: String(payload?.note || '').trim(),
         confirmationStatus: 'pending_confirmation',
         confirmAttempts: 0,
@@ -151,6 +189,18 @@ function buildConfirmationMessage(order, storeName = 'BZ STORE') {
         .map((i) => `• ${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}`)
         .join('\n');
     const modeLabel = order.stopDesk ? 'استلام من مكتب DHD (Stop Desk)' : 'توصيل إلى المنزل';
+    const combinedNames = (order.items || []).map((i) => `${i.name} ${i.variant || ''}`).join(' ').toLowerCase();
+    const isPorteChaussures = order.freeDelivery || /porte[\s-]?chaussure|حامل[ةه]?\s*الأحذي[ةه]|خزان[ةه]?\s*أحذي[ةه]|احذي[ةه]/i.test(combinedNames);
+    const isRacks = order.deliveryByWilaya || /رفوف\s*تنظيم|الرف\s*العمودي|رف\s*تنظيم/i.test(combinedNames);
+
+    let deliveryLine = `🚚 التوصيل: *${modeLabel}*`;
+    if (isPorteChaussures) {
+        deliveryLine = `🚚 التوصيل: *مجاني لجميع الولايات 🎁* (${modeLabel})`;
+    } else if (isRacks) {
+        const feeTxt = Number(order.deliveryFee) > 0 ? ` — ${Math.round(Number(order.deliveryFee)).toLocaleString()} دج` : '';
+        deliveryLine = `🚚 التوصيل: *حسب الولاية (${order.wilaya}${feeTxt})* • أرسل ولايتك لتأكيد السعر`;
+    }
+
     return (
 `عزيزنا الزبون *${order.customerName}* 👋
 
@@ -160,16 +210,24 @@ ${itemsLines || '• طلبية جديدة'}
 
 📍 الولاية: *${order.wilaya}*
 🏘️ البلدية: *${order.commune}*
-🚚 التوصيل: *${modeLabel}*
-💰 المبلغ الإجمالي: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
+${deliveryLine}
+💰 السعر الحقيقي الإجمالي: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*`
+    );
+}
 
-قم بتأكيد الطلبية مرة أخرى وشكراً:
-✅ أرسل رقم *1* أو كلمة *نعم* لتأكيد الطلبية 💚`
+function buildSecondConfirmButtonMessage(order, confirmUrl) {
+    return (
+`✅ *اضغط على الزر الأخضر لتأكيد الطلبية ورفعها مباشرة للتوصيل:*
+🟢 *قم بتأكيد الطلبية مرة أخرى:*
+👉 ${confirmUrl}
+
+_(أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب لتأكيد الطلبية فوراً 💚)_`
     );
 }
 
 module.exports = {
     verifyShopifyHmac,
     parseShopifyOrder,
-    buildConfirmationMessage
+    buildConfirmationMessage,
+    buildSecondConfirmButtonMessage
 };

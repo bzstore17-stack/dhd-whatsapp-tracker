@@ -11,7 +11,7 @@ const db = require('./db');
 const dhd = require('./dhd');
 const metaAds = require('./metaAds');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
-const { verifyShopifyHmac, parseShopifyOrder, buildConfirmationMessage } = require('./shopify');
+const { verifyShopifyHmac, parseShopifyOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
 // 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
@@ -183,20 +183,32 @@ async function restoreStockForOrder(trackingCode) {
     await db.upsert('shopify_orders', order);
 }
 
+function getPublicBaseUrl() {
+    return String(process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'https://dhd-whatsapp-tracker.onrender.com').replace(/\/+$/, '');
+}
+
 // ===== معالجة طلبيات شوبيفاي (تأكيد واتساب -> إرسال DHD) =====
 async function sendOrderConfirmationWhatsApp(order) {
     const waId = formatWhatsAppNumber(order.phone);
     if (!waId) return { ok: false, error: 'رقم الهاتف غير صالح' };
     if (!isConnected) return { ok: false, error: 'واتساب غير متصل حالياً' };
 
+    if (!order.confirmToken) {
+        order.confirmToken = crypto.randomBytes(8).toString('hex');
+    }
+    const confirmUrl = `${getPublicBaseUrl()}/confirm/${order.confirmToken}`;
+
     const msgText = buildConfirmationMessage(order, getStoreName());
     await sendWhatsAppMessage(waId, msgText);
+    const secondMsg = buildSecondConfirmButtonMessage(order, confirmUrl);
+    await sendWhatsAppMessage(waId, secondMsg);
+
     order.confirmAttempts = (Number(order.confirmAttempts) || 0) + 1;
     order.lastConfirmSentAt = new Date().toISOString();
     order.updatedAt = new Date().toISOString();
-    order.history = [...(order.history || []), { at: new Date().toISOString(), event: 'تم إرسال رسالة تأكيد واتساب للزبون' }];
+    order.history = [...(order.history || []), { at: new Date().toISOString(), event: 'تم إرسال رسالة تأكيد واتساب + زر التأكيد للزبون' }];
     await db.upsert('shopify_orders', order);
-    console.log(`📨 ✅ تم إرسال تأكيد واتساب لطلبية ${order.shopifyOrderName} -> ${order.phone}`);
+    console.log(`📨 ✅ تم إرسال تأكيد واتساب (رسالتين) لطلبية ${order.shopifyOrderName} -> ${order.phone}`);
     return { ok: true };
 }
 
@@ -630,6 +642,98 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/qr') {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             return res.end(renderQrPage());
+        }
+
+        // ✅ صفحة تأكيد الطلبية للزبون بالزر الأخضر (عامة بدون تسجيل دخول)
+        const pubConfirmMatch = pathname.match(/^\/confirm\/([a-f0-9]+)$/i);
+        if (pubConfirmMatch && req.method === 'GET') {
+            const token = pubConfirmMatch[1];
+            const shOrders = await db.list('shopify_orders');
+            const order = shOrders.find((o) => o.confirmToken === token);
+            res.writeHead(order ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' });
+            if (!order) {
+                return res.end('<html lang="ar" dir="rtl"><body style="font-family:sans-serif;background:#08101e;color:#f1f5f9;display:grid;place-items:center;min-height:100vh;text-align:center"><div><h2>❌ رابط التأكيد غير صالح أو انتهت صلاحيته</h2></div></body></html>');
+            }
+            const alreadyConfirmed = order.confirmationStatus === 'sent_to_dhd';
+            const itemsHtml = (order.items || []).map((i) => `<li>${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}</li>`).join('');
+            const deliveryTxt = order.freeDelivery ? 'مجاني لجميع الولايات 🎁' : `${order.stopDesk ? 'استلام من المكتب' : 'توصيل إلى المنزل'} (${order.wilaya})`;
+            return res.end(`<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>تأكيد الطلبية — ${getStoreName()}</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Tahoma,sans-serif;background:#08101e;color:#f1f5f9;margin:0;min-height:100vh;display:grid;place-items:center;padding:18px}
+    .card{background:#0f172a;border:1px solid #1e293b;border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.45);text-align:center}
+    .badge{display:inline-block;background:rgba(34,197,94,.16);color:#4ade80;padding:5px 12px;border-radius:999px;font-size:13px;font-weight:700;margin-bottom:10px}
+    .box{background:#111c33;border:1px solid #233354;border-radius:12px;padding:14px;text-align:right;margin:14px 0;font-size:14px;line-height:1.8}
+    .btn-green{width:100%;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;border:none;border-radius:14px;padding:16px 20px;font-size:18px;font-weight:800;cursor:pointer;box-shadow:0 10px 26px rgba(34,197,94,.38);transition:transform .15s}
+    .btn-green:active{transform:scale(.98)}
+    .btn-green:disabled{opacity:.65;cursor:wait}
+    .ok-box{background:rgba(34,197,94,.15);border:1px solid #22c55e;border-radius:12px;padding:16px;color:#86efac;font-weight:700;margin-top:12px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">${getStoreName()}</div>
+    <h2 style="margin:6px 0">تأكيد طلبيتك رقم ${order.shopifyOrderName || order.reference}</h2>
+    <div class="box">
+      <div>👤 <b>الزبون:</b> ${order.customerName}</div>
+      <div>📍 <b>الولاية:</b> ${order.wilaya} — ${order.commune}</div>
+      <div>🚚 <b>التوصيل:</b> ${deliveryTxt}</div>
+      <div>🛍️ <b>المنتجات:</b><ul style="margin:4px 0 0;padding-right:18px">${itemsHtml}</ul></div>
+      <div style="margin-top:8px;font-size:17px;color:#4ade80">💰 <b>المبلغ الإجمالي: ${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج</b></div>
+    </div>
+    ${alreadyConfirmed
+      ? `<div class="ok-box">✅ تم تأكيد طلبيتك ورفعها لشركة التوصيل DHD!<br>📦 رقم التتبع: <b>${order.dhdTracking || '-'}</b></div>`
+      : `<button id="confirmBtn" class="btn-green" onclick="confirmOrderNow()">✅ قم بتأكيد الطلبية مرة أخرى</button><div id="resultBox"></div>`
+    }
+  </div>
+  <script>
+    async function confirmOrderNow() {
+      const btn = document.getElementById('confirmBtn');
+      const box = document.getElementById('resultBox');
+      btn.disabled = true;
+      btn.textContent = '⏳ جاري تأكيد الطلبية ورفعها لـ DHD...';
+      try {
+        const res = await fetch('/api/public/confirm/${token}', { method: 'POST' });
+        const data = await res.json();
+        if (data.ok) {
+          btn.style.display = 'none';
+          box.innerHTML = '<div class="ok-box">✅ تم تأكيد الطلبية بنجاح ورفعها إلى DHD!<br>📦 رقم التتبع: <b>' + (data.tracking || '-') + '</b><br>شكراً لثقتك بنا 💚</div>';
+        } else {
+          btn.disabled = false;
+          btn.textContent = '✅ قم بتأكيد الطلبية مرة أخرى';
+          box.innerHTML = '<div style="color:#fca5a5;margin-top:10px">' + (data.message || data.error || 'حدث خطأ، حاول مجدداً') + '</div>';
+        }
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = '✅ قم بتأكيد الطلبية مرة أخرى';
+      }
+    }
+  </script>
+</body>
+</html>`);
+        }
+
+        const pubConfirmPost = pathname.match(/^\/api\/public\/confirm\/([a-f0-9]+)$/i);
+        if (pubConfirmPost && req.method === 'POST') {
+            const token = pubConfirmPost[1];
+            const shOrders = await db.list('shopify_orders');
+            const order = shOrders.find((o) => o.confirmToken === token);
+            if (!order) return sendJson(res, 404, { error: 'الطلبية غير موجودة' });
+            if (order.confirmationStatus === 'sent_to_dhd' && order.dhdTracking) {
+                return sendJson(res, 200, { ok: true, tracking: order.dhdTracking, alreadyConfirmed: true });
+            }
+            order.confirmationStatus = 'confirmed';
+            order.updatedAt = new Date().toISOString();
+            order.history = [...(order.history || []), { at: order.updatedAt, event: 'أكد الزبون الطلبية بالضغط على الزر الأخضر' }];
+            await db.upsert('shopify_orders', order);
+            const dhdRes = await dispatchOrderToDhd(order);
+            return dhdRes.ok
+                ? sendJson(res, 200, { ok: true, tracking: dhdRes.tracking })
+                : sendJson(res, 200, { ok: false, message: dhdRes.error || 'تم التأكيد وسيتم رفعها قريباً' });
         }
 
         // 🖥️ الواجهة الرئيسية + روابط مختصرة متوافقة مع السابق
@@ -1591,7 +1695,10 @@ ${storeUrl}
                         : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
                     const storeContext = storeUrl ? `رابط المتجر الإلكتروني للطلب: ${storeUrl}.` : '';
                     const feesContext = dhd.getFeesText() ? `\nجدول أسعار التوصيل الحقيقية من DHD Express (الولاية: سعر المنزل | سعر المكتب Stop Desk):\n${dhd.getFeesText()}` : '';
-                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (${getStoreName()}) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. إذا سأل الزبون عن سعر التوصيل ولم يذكر ولايته وبلديته، اطلب منه يذكرلك الولاية والبلدية باش تعطيه السعر بدقة. وإذا ذكر الولاية، أعطيه سعر التوصيل للمنزل وسعر التوصيل للمكتب (Stop Desk) من الجدول التالي بدقة. ${storeContext} ${orderContext} ${feesContext}`;
+                    const pricingRules = `قواعد الأسعار والتوصيل الرسمية في ${getStoreName()}:
+- حاملة الأحذية (Porte-chaussures): 3 رفوف السعر الحقيقي 19,500 دج | 5 رفوف السعر الحقيقي 25,000 دج، والتوصيل مجاني لجميع الولايات.
+- رفوف التنظيم (الرف العمودي متعدد الاستعمالات): التوصيل حسب الولاية (إذا سأل الزبون، اطلب منه يعطيك الولاية واعطيه سعر التوصيل من جدول DHD).`;
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (${getStoreName()}) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. إذا سأل الزبون عن سعر التوصيل ولم يذكر ولايته وبلديته، اطلب منه يذكرلك الولاية والبلدية باش تعطيه السعر بدقة. وإذا ذكر الولاية، أعطيه سعر التوصيل للمنزل وسعر التوصيل للمكتب (Stop Desk) من الجدول التالي بدقة. ${pricingRules} ${storeContext} ${orderContext} ${feesContext}`;
 
                     let userParts = [{ text: rawText }];
                     if (isAudio) {
