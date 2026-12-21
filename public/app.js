@@ -2,6 +2,8 @@
 const state = {
   dashboard: null,
   shFilter: 'all',
+  shSearch: '',
+  ptFilter: 'all',
   dhdFilter: 'all',
   dhdSearch: '',
   invSearch: '',
@@ -350,14 +352,22 @@ function renderOverview() {
 function renderOrders() {
   const shOrders = (state.dashboard.shopifyOrders || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   document.getElementById('shopifyCount').textContent = shOrders.length;
-  const shFiltered = state.shFilter === 'all' ? shOrders : shOrders.filter((o) => o.confirmationStatus === state.shFilter);
+  const sq = (state.shSearch || '').toLowerCase().trim();
+  const shFiltered = shOrders.filter((o) => {
+    if (state.shFilter !== 'all' && o.confirmationStatus !== state.shFilter) return false;
+    if (!sq) return true;
+    return [o.shopifyOrderName, o.reference, o.customerName, o.phone, o.wilaya, o.commune, o.dhdTracking, o.deliverySchedule, o.customStatusNote]
+      .some((f) => String(f || '').toLowerCase().includes(sq));
+  });
 
   const shStatusBadge = {
     pending_confirmation: ['badge-amber', '⏳ بانتظار التأكيد'],
     confirmed: ['badge-blue', '✅ مؤكدة'],
     sent_to_dhd: ['badge-green', '🚚 أُرسلت لـ DHD'],
+    no_answer: ['badge-amber', '📵 لم يرد'],
+    phone_off: ['badge-purple', '🔇 الهاتف مغلق'],
     dhd_error: ['badge-red', '❌ خطأ في DHD'],
-    cancelled: ['badge-slate', 'ملغاة']
+    cancelled: ['badge-slate', '❌ ملغاة']
   };
 
   document.getElementById('shopifyOrdersBody').innerHTML = shFiltered.length === 0
@@ -368,27 +378,123 @@ function renderOrders() {
       const riskBadge = o.blacklistWarning ? '<div class="badge badge-red" style="margin-top:4px">⚠️ روتور سابق</div>' : '';
       const dupBadge = o.duplicateWarning ? `<div class="badge badge-red" style="margin-top:4px">🔁 طلبية مكررة (${esc(o.duplicateOf || 'نفس الزبون')})</div>` : '';
       const errNote = o.dhdError ? `<div class="text-red" style="font-size:11px;margin-top:3px">${esc(o.dhdError)}</div>` : '';
-      const btns = [];
-      if (o.confirmationStatus === 'pending_confirmation') {
-        btns.push(`<button class="btn btn-sm btn-primary" onclick="shopifyAction('${esc(o._id)}','confirm')">تأكيد وإرسال DHD</button>`);
-        btns.push(`<button class="btn btn-sm btn-info" onclick="shopifyAction('${esc(o._id)}','resend')">إعادة واتساب</button>`);
-        btns.push(`<button class="btn btn-sm btn-danger" onclick="shopifyAction('${esc(o._id)}','cancel')">إلغاء</button>`);
-      } else if (o.confirmationStatus === 'dhd_error' || o.confirmationStatus === 'confirmed') {
-        btns.push(`<button class="btn btn-sm btn-primary" onclick="shopifyAction('${esc(o._id)}','send-dhd')">إرسال لـ DHD</button>`);
-        btns.push(`<button class="btn btn-sm btn-danger" onclick="shopifyAction('${esc(o._id)}','cancel')">إلغاء</button>`);
-      }
-      btns.push(`<button class="btn btn-sm" onclick="shopifyAction('${esc(o._id)}','delete')" title="حذف">🗑️</button>`);
+      const schedText = o.deliverySchedule || o.customStatusNote || '';
+      const oid = esc(o._id);
+
+      const confirmSelect = `
+        <select class="input" style="padding:4px 6px;font-size:11.5px;min-width:130px" onchange="handleInlineConfirmChoice('${oid}', this.value, this)">
+          <option value="">-- اختيار التأكيد --</option>
+          <option value="confirm">✅ تأكيد وإرسال DHD</option>
+          <option value="no_answer" ${o.confirmationStatus === 'no_answer' ? 'selected' : ''}>📵 لم يرد</option>
+          <option value="phone_off" ${o.confirmationStatus === 'phone_off' ? 'selected' : ''}>🔇 الهاتف مغلق</option>
+          <option value="cancel" ${o.confirmationStatus === 'cancelled' ? 'selected' : ''}>❌ إلغاء</option>
+        </select>`;
+
+      const btns = [
+        confirmSelect,
+        `<button class="btn btn-sm btn-info" onclick="shopifyAction('${oid}','resend')" title="إعادة إرسال واتساب">💬 واتساب</button>`,
+        `<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل كامل">✏️ تعديل</button>`,
+        `<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`,
+        `<button class="btn btn-sm" onclick="shopifyAction('${oid}','delete')" title="حذف">🗑️</button>`
+      ];
+
       return `<tr>
         <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
-        <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>${riskBadge}${dupBadge}</td>
-        <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div></td>
-        <td>${itemsStr}</td>
-        <td><b>${fmtMoney(o.totalAmount)}</b></td>
-        <td><span class="badge ${cls}">${lbl}</span>${errNote}</td>
-        <td>${o.dhdTracking ? `<code>${esc(o.dhdTracking)}</code>` : '-'}</td>
+        <td>
+          <b>${esc(o.customerName)}</b>
+          <div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>
+          ${riskBadge}${dupBadge}
+        </td>
+        <td>
+          ${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div>
+          <button class="btn btn-sm" style="margin-top:4px;padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdWilaya')">✏️ ولاية/بلدية</button>
+        </td>
+        <td>
+          ${itemsStr}
+          <div><button class="btn btn-sm" style="margin-top:4px;padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdProduct')">✏️ المنتج</button></div>
+        </td>
+        <td>
+          <b>${fmtMoney(o.totalAmount)}</b>
+          <div><button class="btn btn-sm" style="margin-top:4px;padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdTotal')">✏️ المبلغ</button></div>
+        </td>
+        <td style="min-width:170px">
+          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+            <span class="badge ${cls}">${lbl}</span>
+            <button class="btn btn-sm" style="padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')">✏️</button>
+          </div>
+          <div style="margin-top:6px;display:flex;gap:4px;align-items:center">
+            <input class="input" style="padding:3px 6px;font-size:11px;min-width:110px" list="schedulePresetsList" value="${esc(schedText)}" placeholder="توصيل اليوم / حر..." onchange="updateOrderField('${oid}', { deliverySchedule: this.value })">
+          </div>
+          ${errNote}
+        </td>
+        <td>
+          ${o.dhdTracking ? `<code>${esc(o.dhdTracking)}</code>` : '-'}
+          <div><button class="btn btn-sm" style="margin-top:4px;padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdTracking')">✏️ التتبع</button></div>
+        </td>
         <td><div class="actions-cell">${btns.join('')}</div></td>
       </tr>`;
     }).join('');
+
+  // ===== تتبع الطلبيات بعد الإرسال (Post-Dispatch Tracking) =====
+  const sentOrders = shOrders.filter((o) =>
+    o.confirmationStatus === 'sent_to_dhd' || Boolean(o.dhdTracking) || (o.trackingStatus && o.trackingStatus !== 'none')
+  );
+  const trackCounts = { in_transit: 0, contacted: 0, delivered: 0, refused: 0 };
+  const getEffTrack = (o) => {
+    if (o.trackingStatus && o.trackingStatus !== 'none') return o.trackingStatus;
+    return 'in_transit';
+  };
+  sentOrders.forEach((o) => {
+    const t = getEffTrack(o);
+    if (trackCounts[t] !== undefined) trackCounts[t]++;
+  });
+
+  document.getElementById('postTrackCount').textContent = sentOrders.length;
+  const ptSum = document.getElementById('postTrackSummary');
+  if (ptSum) {
+    ptSum.innerHTML = `
+      <span class="badge badge-blue">🚚 قيد التوصيل: ${trackCounts.in_transit}</span>
+      <span class="badge badge-amber">📞 تم الاتصال: ${trackCounts.contacted}</span>
+      <span class="badge badge-green">✅ تم التوصيل: ${trackCounts.delivered}</span>
+      <span class="badge badge-red">🚫 رفض الزبون: ${trackCounts.refused}</span>
+    `;
+  }
+
+  const ptBadgeMap = {
+    in_transit: ['badge-blue', '🚚 قيد التوصيل'],
+    contacted: ['badge-amber', '📞 تم الاتصال بالزبون'],
+    delivered: ['badge-green', '✅ تم التوصيل'],
+    refused: ['badge-red', '🚫 رفض الزبون الطلبية']
+  };
+  const ptFiltered = state.ptFilter === 'all' ? sentOrders : sentOrders.filter((o) => getEffTrack(o) === state.ptFilter);
+  const ptBody = document.getElementById('postTrackBody');
+  if (ptBody) {
+    ptBody.innerHTML = ptFiltered.length === 0
+      ? '<tr><td colspan="7" class="empty">لا توجد طلبيات مرسلة في هذا القسم بعد.</td></tr>'
+      : ptFiltered.map((o) => {
+        const oid = esc(o._id);
+        const eff = getEffTrack(o);
+        const [pCls, pLbl] = ptBadgeMap[eff] || ptBadgeMap.in_transit;
+        const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
+        const sched = o.deliverySchedule || o.customStatusNote || '';
+        return `<tr>
+          <td><b>${esc(o.shopifyOrderName || o.reference)}</b><div><code>${esc(o.dhdTracking || '-')}</code></div></td>
+          <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div></td>
+          <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)}</div></td>
+          <td>${itemsStr}<div><b>${fmtMoney(o.totalAmount)}</b></div></td>
+          <td>${sched ? `<span class="badge badge-purple">${esc(sched)}</span>` : '<span class="text-muted">—</span>'}</td>
+          <td><span class="badge ${pCls}">${pLbl}</span></td>
+          <td>
+            <div class="actions-cell">
+              <button class="btn btn-sm ${eff === 'contacted' ? 'btn-warn' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'contacted' })">📞 تم الاتصال</button>
+              <button class="btn btn-sm ${eff === 'delivered' ? 'btn-primary' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'delivered' })">✅ تم التوصيل</button>
+              <button class="btn btn-sm ${eff === 'refused' ? 'btn-danger' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'refused' })">🚫 رفض الزبون</button>
+              <button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="سجل الطلبية">📜 السجل</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+  }
 
   const dhdList = state.dashboard.dhdOrders || [];
   document.getElementById('dhdCount').textContent = dhdList.length;
@@ -717,13 +823,77 @@ async function loadWilayas() {
   try {
     const data = await api('/api/dhd/meta');
     state.wilayas = data.wilayas || [];
-    const sel = document.getElementById('ordWilaya');
     const items = state.wilayas.length > 0
       ? state.wilayas.map((w) => `<option value="${w.wilaya_id}">${w.wilaya_id} - ${esc(w.wilaya_name)}</option>`)
       : ['<option value="16">16 - Alger</option>', '<option value="31">31 - Oran</option>', '<option value="25">25 - Constantine</option>', '<option value="19">19 - Sétif</option>', '<option value="17">17 - Djelfa</option>'];
-    sel.innerHTML = items.join('');
-    sel.value = '16';
+    ['ordWilaya', 'editOrdWilaya'].forEach((id) => {
+      const sel = document.getElementById(id);
+      if (sel) {
+        sel.innerHTML = items.join('');
+        sel.value = '16';
+      }
+    });
   } catch (e) {}
+}
+
+async function handleInlineConfirmChoice(id, val, selEl) {
+  if (!val) return;
+  await shopifyAction(id, val);
+  if (selEl) selEl.value = '';
+}
+
+async function updateOrderField(id, patch) {
+  try {
+    const res = await api(`/api/shopify-orders/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch)
+    });
+    toast(res.message || '✅ تم التحديث');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function setScheduleTag(val) {
+  const el = document.getElementById('editOrdSchedule');
+  if (el) el.value = val;
+}
+
+function openEditOrderModal(id, focusField = '') {
+  const o = (state.dashboard?.shopifyOrders || []).find((x) => String(x._id) === String(id));
+  if (!o) return;
+  document.getElementById('editOrdId').value = o._id;
+  document.getElementById('editOrdTitle').textContent = o.shopifyOrderName || o.reference || '';
+  document.getElementById('editOrdName').value = o.customerName || '';
+  document.getElementById('editOrdPhone').value = o.phone || '';
+  const wSel = document.getElementById('editOrdWilaya');
+  if (wSel && o.wilayaId) wSel.value = String(o.wilayaId);
+  document.getElementById('editOrdCommune').value = o.commune || '';
+  document.getElementById('editOrdAddress').value = o.adresse || '';
+  document.getElementById('editOrdStopDesk').value = o.stopDesk ? '1' : '0';
+  document.getElementById('editOrdProduct').value = o.items?.[0]?.name || '';
+  document.getElementById('editOrdQty').value = o.items?.[0]?.qty || 1;
+  document.getElementById('editOrdTotal').value = o.totalAmount || 0;
+  document.getElementById('editOrdTracking').value = o.dhdTracking || '';
+  document.getElementById('editOrdConfirmStatus').value = o.confirmationStatus || 'pending_confirmation';
+  document.getElementById('editOrdTrackStatus').value = o.trackingStatus || (o.confirmationStatus === 'sent_to_dhd' ? 'in_transit' : 'none');
+  document.getElementById('editOrdSchedule').value = o.deliverySchedule || o.customStatusNote || '';
+  openModal('editOrderModal');
+  if (focusField) {
+    setTimeout(() => document.getElementById(focusField)?.focus(), 60);
+  }
+}
+
+function openOrderHistoryModal(id) {
+  const o = (state.dashboard?.shopifyOrders || []).find((x) => String(x._id) === String(id));
+  if (!o) return;
+  document.getElementById('histOrdTitle').textContent = `${o.shopifyOrderName || o.reference} — ${o.customerName}`;
+  const hist = (o.history || []).slice().reverse();
+  document.getElementById('histOrdBody').innerHTML = hist.length === 0
+    ? '<div class="empty">لا يوجد سجل تغييرات لهذه الطلبية بعد.</div>'
+    : hist.map((h) => `<div class="ledger-row"><span>${esc(h.event)}</span><span class="text-muted" style="font-size:12px">${fmtDate(h.at)}</span></div>`).join('');
+  openModal('orderHistoryModal');
 }
 
 async function syncDhdNow(btn) {
@@ -948,6 +1118,53 @@ document.addEventListener('DOMContentLoaded', async () => {
       state.shFilter = chip.dataset.shFilter;
       renderOrders();
     });
+  });
+
+  document.querySelectorAll('#postTrackFilterChips .chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#postTrackFilterChips .chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      state.ptFilter = chip.dataset.ptFilter;
+      renderOrders();
+    });
+  });
+
+  document.getElementById('shSearch')?.addEventListener('input', (e) => {
+    state.shSearch = e.target.value;
+    renderOrders();
+  });
+
+  document.getElementById('editOrderForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('editOrdId').value;
+    const wSel = document.getElementById('editOrdWilaya');
+    const wOpt = wSel?.options[wSel.selectedIndex];
+    const wilayaName = wOpt ? wOpt.text.replace(/^\d+\s*-\s*/, '') : '';
+    const patch = {
+      customerName: document.getElementById('editOrdName').value.trim(),
+      phone: document.getElementById('editOrdPhone').value.trim(),
+      wilayaId: Number(wSel?.value) || 16,
+      wilaya: wilayaName,
+      commune: document.getElementById('editOrdCommune').value.trim(),
+      adresse: document.getElementById('editOrdAddress').value.trim(),
+      stopDesk: document.getElementById('editOrdStopDesk').value === '1',
+      productName: document.getElementById('editOrdProduct').value.trim(),
+      qty: Number(document.getElementById('editOrdQty').value) || 1,
+      totalAmount: Number(document.getElementById('editOrdTotal').value) || 0,
+      dhdTracking: document.getElementById('editOrdTracking').value.trim(),
+      confirmationStatus: document.getElementById('editOrdConfirmStatus').value,
+      trackingStatus: document.getElementById('editOrdTrackStatus').value,
+      deliverySchedule: document.getElementById('editOrdSchedule').value.trim()
+    };
+    try {
+      const res = await api(`/api/shopify-orders/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(patch)
+      });
+      closeModal('editOrderModal');
+      toast(res.message || '✅ تم حفظ تعديلات الطلبية');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
   });
 
   document.querySelectorAll('#dhdFilterChips .chip').forEach((chip) => {

@@ -133,10 +133,13 @@
         <div class="panel">
           <div class="panel-header">
             <h3>🛒 طلبيات Shopify ووارد التأكيد (<span id="shopifyCount">0</span>)</h3>
+            <input id="shSearch" type="search" class="input search-input" style="max-width:280px" placeholder="🔍 بحث بالرقم، الاسم، الهاتف، الولاية...">
           </div>
           <div id="shopifyFilterChips" class="chip-group">
             <button class="chip active" data-sh-filter="all">الكل</button>
-            <button class="chip" data-sh-filter="pending_confirmation">بانتظار تأكيد واتساب</button>
+            <button class="chip" data-sh-filter="pending_confirmation">بانتظار التأكيد</button>
+            <button class="chip" data-sh-filter="no_answer">📵 لم يرد</button>
+            <button class="chip" data-sh-filter="phone_off">🔇 الهاتف مغلق</button>
             <button class="chip" data-sh-filter="sent_to_dhd">مؤكدة ومبعوثة لـ DHD</button>
             <button class="chip" data-sh-filter="dhd_error">خطأ في DHD</button>
             <button class="chip" data-sh-filter="cancelled">ملغاة</button>
@@ -150,12 +153,42 @@
                   <th>الولاية / البلدية</th>
                   <th>المنتجات</th>
                   <th>المبلغ</th>
-                  <th>الحالة</th>
+                  <th>الحالة والجدولة (حر)</th>
                   <th>رقم تتبع DHD</th>
-                  <th>إجراءات</th>
+                  <th>إجراءات وتأكيد</th>
                 </tr>
               </thead>
               <tbody id="shopifyOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>📍 تتبع الطلبيات بعد الإرسال (<span id="postTrackCount">0</span>)</h3>
+            <div id="postTrackSummary" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px"></div>
+          </div>
+          <div id="postTrackFilterChips" class="chip-group">
+            <button class="chip active" data-pt-filter="all">الكل</button>
+            <button class="chip" data-pt-filter="in_transit">🚚 قيد التوصيل</button>
+            <button class="chip" data-pt-filter="contacted">📞 تم الاتصال بالزبون</button>
+            <button class="chip" data-pt-filter="delivered">✅ تم التوصيل</button>
+            <button class="chip" data-pt-filter="refused">🚫 رفض الزبون الطلبية</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>الطلب والتتبع</th>
+                  <th>الزبون والهاتف</th>
+                  <th>الولاية / البلدية</th>
+                  <th>المنتج والمبلغ</th>
+                  <th>الجدولة / الحالة الحرة</th>
+                  <th>مرحلة التتبع</th>
+                  <th>تحديث التتبع والسجل</th>
+                </tr>
+              </thead>
+              <tbody id="postTrackBody"></tbody>
             </table>
           </div>
         </div>
@@ -882,6 +915,124 @@
       </div>
     </form>
   </dialog>
+
+  <dialog id="editOrderModal" class="modal">
+    <form id="editOrderForm" method="dialog">
+      <div class="modal-head">
+        <h3>✏️ تعديل بيانات الطلبية والحالة — <span id="editOrdTitle"></span></h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('editOrderModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editOrdId">
+        <div class="form-grid">
+          <div class="field">
+            <label>اسم الزبون</label>
+            <input id="editOrdName" class="input" required>
+          </div>
+          <div class="field">
+            <label>رقم الهاتف</label>
+            <input id="editOrdPhone" class="input" dir="ltr" required>
+          </div>
+          <div class="field">
+            <label>الولاية</label>
+            <select id="editOrdWilaya" class="input"></select>
+          </div>
+          <div class="field">
+            <label>البلدية</label>
+            <input id="editOrdCommune" class="input">
+          </div>
+          <div class="field">
+            <label>العنوان</label>
+            <input id="editOrdAddress" class="input">
+          </div>
+          <div class="field">
+            <label>نوع التوصيل</label>
+            <select id="editOrdStopDesk" class="input">
+              <option value="0">توصيل إلى المنزل</option>
+              <option value="1">استلام من المكتب (Stop Desk)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>المنتج</label>
+            <input id="editOrdProduct" class="input" list="productsDatalist" required>
+          </div>
+          <div class="field">
+            <label>الكمية</label>
+            <input id="editOrdQty" type="number" min="1" class="input" value="1">
+          </div>
+          <div class="field">
+            <label>المبلغ الإجمالي (دج)</label>
+            <input id="editOrdTotal" type="number" min="0" class="input" required>
+          </div>
+          <div class="field">
+            <label>رقم تتبع DHD</label>
+            <input id="editOrdTracking" class="input" dir="ltr" placeholder="مثال: DHD-12345">
+          </div>
+          <div class="field">
+            <label>حالة تأكيد الطلبية</label>
+            <select id="editOrdConfirmStatus" class="input">
+              <option value="pending_confirmation">⏳ بانتظار التأكيد</option>
+              <option value="confirmed">✅ مؤكدة</option>
+              <option value="sent_to_dhd">🚚 أُرسلت لـ DHD</option>
+              <option value="no_answer">📵 لم يرد</option>
+              <option value="phone_off">🔇 الهاتف مغلق</option>
+              <option value="cancelled">❌ إلغاء</option>
+              <option value="dhd_error">⚠️ خطأ في DHD</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>حالة التتبع بعد الإرسال</label>
+            <select id="editOrdTrackStatus" class="input">
+              <option value="none">— لم يُرسل بعد</option>
+              <option value="in_transit">🚚 قيد التوصيل</option>
+              <option value="contacted">📞 تم الاتصال بالزبون</option>
+              <option value="delivered">✅ تم التوصيل</option>
+              <option value="refused">🚫 رفض الزبون الطلبية</option>
+            </select>
+          </div>
+          <div class="field full">
+            <label>الجدولة / حرية الكتابة في الحالة (اختر زراً أو اكتب أي نص)</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+              <button type="button" class="btn btn-sm" onclick="setScheduleTag('توصيل اليوم')">توصيل اليوم</button>
+              <button type="button" class="btn btn-sm" onclick="setScheduleTag('توصيل الغد')">توصيل الغد</button>
+              <button type="button" class="btn btn-sm" onclick="setScheduleTag('بعد غد')">بعد غد</button>
+              <button type="button" class="btn btn-sm" onclick="setScheduleTag('اليوم')">اليوم</button>
+              <button type="button" class="btn btn-sm" onclick="setScheduleTag('ثلاثاء')">ثلاثاء</button>
+              <button type="button" class="btn btn-sm" onclick="setScheduleTag('السمانة الجاية')">السمانة الجاية</button>
+              <button type="button" class="btn btn-sm btn-danger" onclick="setScheduleTag('')">مسح</button>
+            </div>
+            <input id="editOrdSchedule" class="input" placeholder="اكتب بحرية أي حالة أو ملاحظة للطلبية...">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('editOrderModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">💾 حفظ التعديلات</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="orderHistoryModal" class="modal">
+    <div class="modal-head">
+      <h3>📜 سجل تتبع الطلبية — <span id="histOrdTitle"></span></h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('orderHistoryModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="histOrdBody" class="ledger-list"></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-primary" onclick="closeModal('orderHistoryModal')">إغلاق</button>
+    </div>
+  </dialog>
+
+  <datalist id="schedulePresetsList">
+    <option value="توصيل اليوم">
+    <option value="توصيل الغد">
+    <option value="بعد غد">
+    <option value="اليوم">
+    <option value="ثلاثاء">
+    <option value="السمانة الجاية">
+  </datalist>
 
   <div id="toastContainer" class="toast-container"></div>
   <script src="/app.js"></script>

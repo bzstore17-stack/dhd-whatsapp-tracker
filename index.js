@@ -720,19 +720,21 @@ const server = http.createServer(async (req, res) => {
 
         if (pathname === '/api/export.csv' && req.method === 'GET') {
             const shopifyOrders = await db.list('shopify_orders');
-            const headers = ['المصدر', 'المرجع/التتبع', 'الاسم', 'الهاتف', 'الولاية', 'العنوان', 'النوع', 'المبلغ (دج)', 'الحالة', 'السبب/ملاحظة', 'التاريخ'];
+            const headers = ['المصدر', 'المرجع/التتبع', 'الاسم', 'الهاتف', 'الولاية', 'البلدية', 'العنوان', 'النوع', 'المبلغ (دج)', 'حالة التأكيد', 'حالة التتبع', 'الجدولة/الحالة الحرة', 'السبب/ملاحظة', 'التاريخ'];
             const rows = [headers.map(csvCell).join(',')];
             for (const o of shopifyOrders) {
                 rows.push([
                     'Shopify', o.dhdTracking || o.shopifyOrderName || o.reference, o.customerName, o.phone,
-                    o.wilaya, o.adresse, o.stopDesk ? 'مكتب' : 'منزل', o.totalAmount, o.confirmationStatus, o.dhdError || o.note || '', o.createdAt
+                    o.wilaya, o.commune || '', o.adresse, o.stopDesk ? 'مكتب' : 'منزل', o.totalAmount,
+                    o.confirmationStatus, o.trackingStatus || '', o.deliverySchedule || o.customStatusNote || '',
+                    o.dhdError || o.note || '', o.createdAt
                 ].map(csvCell).join(','));
             }
             for (const o of cachedOrders) {
                 const n = dhd.normalizeDhdStatus(o);
                 rows.push([
-                    'DHD', n.tracking, n.name, n.phone, n.wilayaName, n.address,
-                    n.isStopDesk ? 'مكتب' : 'منزل', n.amount, n.labelAr, n.reason || n.rawStatus, n.updatedAt
+                    'DHD', n.tracking, n.name, n.phone, n.wilayaName, '', n.address,
+                    n.isStopDesk ? 'مكتب' : 'منزل', n.amount, n.labelAr, n.labelAr, '', n.reason || n.rawStatus, n.updatedAt
                 ].map(csvCell).join(','));
             }
             res.writeHead(200, {
@@ -781,8 +783,92 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
+        // تعديل بيانات طلبية شوبيفاي / الحالة / التتبع / الجدولة
+        const shPutMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)$/);
+        if (shPutMatch && req.method === 'PUT') {
+            const id = decodeURIComponent(shPutMatch[1]);
+            const order = await db.get('shopify_orders', id);
+            if (!order) return sendJson(res, 404, { error: 'الطلبية غير موجودة' });
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const events = [];
+
+            if (b.customerName !== undefined) order.customerName = String(b.customerName).trim();
+            if (b.phone !== undefined) order.phone = String(b.phone).trim();
+            if (b.wilayaId !== undefined) order.wilayaId = Number(b.wilayaId) || order.wilayaId;
+            if (b.wilaya !== undefined) {
+                order.wilaya = String(b.wilaya).trim();
+                events.push(`تعديل الولاية: ${order.wilaya}`);
+            }
+            if (b.commune !== undefined) {
+                order.commune = String(b.commune).trim();
+                events.push(`تعديل البلدية: ${order.commune}`);
+            }
+            if (b.adresse !== undefined) order.adresse = String(b.adresse).trim();
+            if (b.stopDesk !== undefined) order.stopDesk = Boolean(b.stopDesk);
+            if (Array.isArray(b.items)) {
+                order.items = b.items.map((it) => ({
+                    name: String(it.name || '').trim() || 'منتج',
+                    qty: Math.max(1, Number(it.qty) || 1),
+                    price: Number(it.price) || 0,
+                    productId: it.productId || ''
+                }));
+                events.push('تعديل المنتجات');
+            } else if (b.productName !== undefined) {
+                const qty = Math.max(1, Number(b.qty) || (order.items?.[0]?.qty || 1));
+                order.items = [{ name: String(b.productName).trim() || 'منتج', qty, price: Number(b.totalAmount ?? order.totalAmount) || 0 }];
+                events.push(`تعديل المنتج: ${order.items[0].name}`);
+            }
+            if (b.totalAmount !== undefined) {
+                order.totalAmount = Math.max(0, Number(b.totalAmount) || 0);
+                events.push(`تعديل المبلغ: ${order.totalAmount} دج`);
+            }
+            if (b.dhdTracking !== undefined) {
+                order.dhdTracking = String(b.dhdTracking || '').trim() || null;
+                events.push(`تعديل رقم التتبع: ${order.dhdTracking || '-'}`);
+            }
+            if (b.deliverySchedule !== undefined) {
+                order.deliverySchedule = String(b.deliverySchedule || '').trim();
+                if (order.deliverySchedule) events.push(`تعيين الحالة/الجدولة: ${order.deliverySchedule}`);
+            }
+            if (b.customStatusNote !== undefined) {
+                order.customStatusNote = String(b.customStatusNote || '').trim();
+            }
+            if (b.confirmationStatus !== undefined && b.confirmationStatus !== order.confirmationStatus) {
+                order.confirmationStatus = String(b.confirmationStatus).trim();
+                const statusLabels = {
+                    pending_confirmation: 'بانتظار التأكيد',
+                    confirmed: 'مؤكدة',
+                    sent_to_dhd: 'أُرسلت لـ DHD',
+                    no_answer: 'لم يرد',
+                    phone_off: 'الهاتف مغلق',
+                    cancelled: 'ملغاة',
+                    dhd_error: 'خطأ في DHD'
+                };
+                events.push(`تغيير حالة التأكيد إلى: ${statusLabels[order.confirmationStatus] || order.confirmationStatus}`);
+            }
+            if (b.trackingStatus !== undefined && b.trackingStatus !== order.trackingStatus) {
+                order.trackingStatus = String(b.trackingStatus).trim();
+                const trackLabels = {
+                    none: 'لم يُرسل بعد',
+                    in_transit: 'قيد التوصيل',
+                    contacted: 'تم الاتصال بالزبون',
+                    delivered: 'تم التوصيل',
+                    refused: 'رفض الزبون الطلبية'
+                };
+                events.push(`تحديث التتبع: ${trackLabels[order.trackingStatus] || order.trackingStatus}`);
+            }
+
+            order.updatedAt = new Date().toISOString();
+            if (events.length > 0) {
+                order.history = [...(order.history || []), { at: order.updatedAt, event: events.join(' • ') }];
+            }
+            await db.upsert('shopify_orders', order);
+            return sendJson(res, 200, { ok: true, order, message: '✅ تم حفظ تعديلات الطلبية' });
+        }
+
         // إجراءات طلبيات شوبيفاي
-        const shMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)\/(confirm|send-dhd|resend|cancel|delete)$/);
+        const shMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)\/(confirm|send-dhd|resend|cancel|delete|no_answer|phone_off)$/);
         if (shMatch && req.method === 'POST') {
             const id = decodeURIComponent(shMatch[1]);
             const action = shMatch[2];
@@ -799,12 +885,14 @@ const server = http.createServer(async (req, res) => {
                     ? sendJson(res, 200, { ok: true, message: '📨 تم إعادة إرسال رسالة التأكيد' })
                     : sendJson(res, 400, { error: r.error });
             }
-            if (action === 'cancel') {
-                order.confirmationStatus = 'cancelled';
+            if (action === 'cancel' || action === 'no_answer' || action === 'phone_off') {
+                order.confirmationStatus = action;
                 order.updatedAt = new Date().toISOString();
-                order.history = [...(order.history || []), { at: new Date().toISOString(), event: 'تم إلغاء الطلبية من لوحة التحكم' }];
+                const lbl = action === 'cancel' ? 'تم إلغاء الطلبية' : (action === 'no_answer' ? 'تحديث الحالة: لم يرد' : 'تحديث الحالة: الهاتف مغلق');
+                if (action === 'cancel') order.confirmationStatus = 'cancelled';
+                order.history = [...(order.history || []), { at: order.updatedAt, event: `${lbl} (من لوحة التحكم)` }];
                 await db.upsert('shopify_orders', order);
-                return sendJson(res, 200, { ok: true, message: 'تم إلغاء الطلبية' });
+                return sendJson(res, 200, { ok: true, message: `✅ ${lbl}` });
             }
             if (action === 'confirm' || action === 'send-dhd') {
                 order.confirmationStatus = 'confirmed';
