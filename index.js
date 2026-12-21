@@ -242,10 +242,55 @@ async function dispatchOrderToDhd(order) {
     return { ok: false, error: result.error };
 }
 
+const recentDuplicateAlerts = new Map();
+
+function normalizeItemKeys(items) {
+    return new Set((items || []).map((i) => String(i.productId || i.name || '').trim().toLowerCase()).filter(Boolean));
+}
+
 async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
     const existing = await db.get('shopify_orders', order._id);
     if (existing) {
+        existing.duplicateWarning = true;
+        existing.duplicateOf = existing.shopifyOrderName || existing.reference;
+        existing.duplicateHits = (existing.duplicateHits || 1) + 1;
+        existing.updatedAt = new Date().toISOString();
+        await db.upsert('shopify_orders', existing);
+
+        const lastAlertAt = recentDuplicateAlerts.get(order._id) || 0;
+        if (Date.now() - lastAlertAt > 15000) {
+            recentDuplicateAlerts.set(order._id, Date.now());
+            await sendToAdmins(
+                `🚨 *تنبيه طلبية مكررة (نفس الآيدي والنيميرو)!*\n\n👤 الزبون: *${existing.customerName}* (${existing.phone})\n📦 الطلب: *${existing.shopifyOrderName || existing.reference}*\n💰 المبلغ: *${Math.round(Number(existing.totalAmount) || 0).toLocaleString()} دج*\n\n⚠️ هذا الزبون عاود نفس الطلبية بنفس الرقم والآيدي!`
+            ).catch(() => {});
+        }
         return { duplicate: true, order: existing };
+    }
+
+    const phoneNorm = db.normalizePhoneDigits(order.phone);
+    const itemKeys = normalizeItemKeys(order.items);
+    let dupMatch = null;
+    let dupCount = 0;
+    if (phoneNorm) {
+        const allOrders = await db.list('shopify_orders');
+        const matches = allOrders.filter((o) => {
+            if (o.confirmationStatus === 'cancelled') return false;
+            if (db.normalizePhoneDigits(o.phone) !== phoneNorm) return false;
+            if (order.shopifyOrderId && o.shopifyOrderId && String(order.shopifyOrderId) === String(o.shopifyOrderId)) return true;
+            const oKeys = normalizeItemKeys(o.items);
+            for (const k of itemKeys) {
+                if (oKeys.has(k)) return true;
+            }
+            return false;
+        });
+        if (matches.length > 0) {
+            matches.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+            dupMatch = matches[0];
+            dupCount = matches.length;
+            order.duplicateWarning = true;
+            order.duplicateOf = dupMatch.shopifyOrderName || dupMatch.reference;
+            order.duplicateCount = dupCount;
+        }
     }
 
     const bl = await db.isBlacklisted(order.phone);
@@ -267,11 +312,18 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
         }
     }
 
+    if (dupMatch) {
+        const itemsText = (order.items || []).map((i) => `${i.name} ×${i.qty}`).join('، ');
+        await sendToAdmins(
+            `🚨 *تنبيه طلبية مكررة (نفس الرقم ونفس الطلبية)!*\n\n👤 الزبون: *${order.customerName}* (${order.phone})\n🆕 الطلب الجديد: *${order.shopifyOrderName || order.reference}*\n🔁 مطابق للطلب السابق: *${order.duplicateOf}*\n🛍️ المنتج: *${itemsText || '-'}*\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n⚠️ تحقق قبل الإرسال لـ DHD لتفادي إرسال طلبيتين لنفس الشخص!`
+        ).catch(() => {});
+    }
+
     await sendToAdmins(
-        `🛒 *طلبية جديدة من شوبيفاي!*\n\n📦 الرقم: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune} (${order.stopDesk ? 'مكتب' : 'منزل'})\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*${bl ? `\n🚨 *انتبه! الزبون عندو ${bl.returnCount} روتور سابق!*` : ''}\n${waSent ? '📨 تم إرسال رسالة التأكيد للزبون في الواتساب.' : '⏳ بانتظار إرسال رسالة التأكيد.'}`
+        `🛒 *طلبية جديدة من شوبيفاي!*\n\n📦 الرقم: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune} (${order.stopDesk ? 'مكتب' : 'منزل'})\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*${bl ? `\n🚨 *انتبه! الزبون عندو ${bl.returnCount} روتور سابق!*` : ''}${dupMatch ? `\n🔁 *تنبيه: طلبية مكررة مطابقة لـ ${order.duplicateOf}*` : ''}\n${waSent ? '📨 تم إرسال رسالة التأكيد للزبون في الواتساب.' : '⏳ بانتظار إرسال رسالة التأكيد.'}`
     ).catch(() => {});
 
-    return { duplicate: false, order, waSent };
+    return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent };
 }
 
 // ===== مصادقة لوحة التحكم (Cookie موقعة بـ HMAC) =====

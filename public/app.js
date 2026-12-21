@@ -366,6 +366,7 @@ function renderOrders() {
       const [cls, lbl] = shStatusBadge[o.confirmationStatus] || ['badge-slate', o.confirmationStatus];
       const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
       const riskBadge = o.blacklistWarning ? '<div class="badge badge-red" style="margin-top:4px">⚠️ روتور سابق</div>' : '';
+      const dupBadge = o.duplicateWarning ? `<div class="badge badge-red" style="margin-top:4px">🔁 طلبية مكررة (${esc(o.duplicateOf || 'نفس الزبون')})</div>` : '';
       const errNote = o.dhdError ? `<div class="text-red" style="font-size:11px;margin-top:3px">${esc(o.dhdError)}</div>` : '';
       const btns = [];
       if (o.confirmationStatus === 'pending_confirmation') {
@@ -379,7 +380,7 @@ function renderOrders() {
       btns.push(`<button class="btn btn-sm" onclick="shopifyAction('${esc(o._id)}','delete')" title="حذف">🗑️</button>`);
       return `<tr>
         <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
-        <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>${riskBadge}</td>
+        <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>${riskBadge}${dupBadge}</td>
         <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div></td>
         <td>${itemsStr}</td>
         <td><b>${fmtMoney(o.totalAmount)}</b></td>
@@ -660,24 +661,43 @@ function renderAll() {
 
 function checkLiveChanges(prevDash, nextDash) {
   if (!prevDash || !nextDash) return;
-  const prevMap = new Map((prevDash.shopifyOrders || []).map((o) => [String(o.id || o.shopifyOrderId || o.reference), o]));
+  const prevMap = new Map((prevDash.shopifyOrders || []).map((o) => [String(o._id || o.id || o.shopifyOrderId || o.reference), o]));
   for (const o of (nextDash.shopifyOrders || [])) {
-    const key = String(o.id || o.shopifyOrderId || o.reference);
+    const key = String(o._id || o.id || o.shopifyOrderId || o.reference);
     const old = prevMap.get(key);
     if (!old) {
-      sendLiveNotification(
-        '🛒 طلبية جديدة!',
-        `${o.customerName || 'زبون'} • ${o.productName || ''} (${fmtMoney(o.total)})`,
-        '/#orders',
-        'order'
-      );
-    } else if (old.confirmationStatus !== o.confirmationStatus && (o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd')) {
-      sendLiveNotification(
-        '✅ تم تأكيد طلبية!',
-        `${o.customerName || 'زبون'} أكّد طلبيته (${o.shopifyOrderName || o.reference || ''})`,
-        '/#orders',
-        'confirm'
-      );
+      if (o.duplicateWarning) {
+        sendLiveNotification(
+          '🚨 تنبيه طلبية مكررة!',
+          `${o.customerName || 'زبون'} عاود نفس الطلبية (${o.duplicateOf || o.phone})`,
+          '/#orders',
+          'order'
+        );
+      } else {
+        sendLiveNotification(
+          '🛒 طلبية جديدة!',
+          `${o.customerName || 'زبون'} • ${(o.items || []).map((i) => i.name).join('، ') || ''} (${fmtMoney(o.totalAmount || o.total)})`,
+          '/#orders',
+          'order'
+        );
+      }
+    } else {
+      if (!old.duplicateWarning && o.duplicateWarning) {
+        sendLiveNotification(
+          '🚨 تنبيه طلبية مكررة!',
+          `${o.customerName || 'زبون'} عاود نفس الطلبية (${o.duplicateOf || o.phone})`,
+          '/#orders',
+          'order'
+        );
+      }
+      if (old.confirmationStatus !== o.confirmationStatus && (o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd')) {
+        sendLiveNotification(
+          '✅ تم تأكيد طلبية!',
+          `${o.customerName || 'زبون'} أكّد طلبيته (${o.shopifyOrderName || o.reference || ''})`,
+          '/#orders',
+          'confirm'
+        );
+      }
     }
   }
 }
