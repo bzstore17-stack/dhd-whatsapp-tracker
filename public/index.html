@@ -331,7 +331,18 @@
         <div class="panel">
           <div class="panel-header">
             <h3>📣 حاسبة الإعلانات (CPA و ROAS الحقيقي بعد الروتور)</h3>
-            <button class="btn btn-sm btn-warn" onclick="openAdModal()">+ إضافة مصروف حملة إعلانية</button>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+              <select id="metaDatePreset" class="input" style="padding:6px 10px;font-size:12px">
+                <option value="today">اليوم</option>
+                <option value="last_7d">آخر 7 أيام</option>
+                <option value="last_14d">آخر 14 يوم</option>
+                <option value="last_30d" selected>آخر 30 يوم</option>
+                <option value="this_month">هذا الشهر</option>
+                <option value="maximum">الكل</option>
+              </select>
+              <button class="btn btn-sm btn-info" onclick="syncMetaAdsNow(this)">🔄 سحب من Meta Ads</button>
+              <button class="btn btn-sm btn-warn" onclick="openAdModal()">+ حملة يدوية</button>
+            </div>
           </div>
           <div id="adsKpis" class="kpi-grid"></div>
           <div class="table-wrap">
@@ -341,10 +352,11 @@
                   <th>الحملة / المنصة</th>
                   <th>المنتج</th>
                   <th>مصروف الإعلان</th>
-                  <th>الطلبيات</th>
-                  <th>المسلّمة / روتور</th>
-                  <th>CPA الإعلاني</th>
-                  <th>CPA الحقيقي (بعد الروتور)</th>
+                  <th>جابت (طلبات)</th>
+                  <th>مؤكدة / مش مؤكدة</th>
+                  <th>بعثنا (DHD)</th>
+                  <th>مسلّمة / روتور</th>
+                  <th>CPA الحقيقي</th>
                   <th>ROAS</th>
                   <th>صافي الربح</th>
                   <th>الحكم</th>
@@ -500,6 +512,22 @@
               <div class="field">
                 <label>كلمة سر لوحة التحكم (اختياري — اتركه فارغاً لعدم التغيير)</label>
                 <input id="setPin" type="password" class="input" placeholder="••••••••">
+              </div>
+              <div class="field full" style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+                <label>📣 ربط حساب إعلانات Meta Business (Ad Account — Sponsor)</label>
+                <input id="setMetaAdsToken" type="password" class="input" placeholder="Meta Marketing API Token (ads_read) — اتركه فارغاً لعدم التغيير" dir="ltr">
+              </div>
+              <div class="field">
+                <label>حساب الإعلانات (Ad Account ID)</label>
+                <div style="display:flex;gap:6px">
+                  <input id="setMetaAccountId" class="input" placeholder="act_123456789" dir="ltr" style="flex:1">
+                  <button type="button" class="btn btn-sm btn-info" onclick="fetchMetaAdAccounts()">جلب الحسابات</button>
+                </div>
+                <select id="metaAccountsSelect" class="input" style="display:none;margin-top:6px" onchange="document.getElementById('setMetaAccountId').value=this.value"></select>
+              </div>
+              <div class="field">
+                <label>سعر الصرف (1 دولار/يورو بالدينار لتحويل مصروف Meta)</label>
+                <input id="setMetaRate" type="number" min="1" class="input" value="245">
               </div>
             </div>
 

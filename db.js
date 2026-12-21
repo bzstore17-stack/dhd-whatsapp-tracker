@@ -161,6 +161,9 @@ async function getSettings(defaults = {}) {
         boutiqueName: 'BZ STORE',
         adminPhones: [],
         dashboardPin: '',
+        metaAdsToken: '',
+        metaAdAccountId: '',
+        metaCurrencyRate: 245,
         ...defaults,
         ...(doc || {})
     };

@@ -9,6 +9,7 @@ const pino = require('pino');
 
 const db = require('./db');
 const dhd = require('./dhd');
+const metaAds = require('./metaAds');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, buildConfirmationMessage } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
@@ -435,7 +436,10 @@ async function buildDashboardPayload() {
         lowStockThreshold: appSettings.lowStockThreshold ?? 5,
         defaultWilayaFee: appSettings.defaultWilayaFee ?? 600,
         autoConfirmMessage: Boolean(appSettings.autoConfirmMessage),
-        autoSendToDhdOnConfirm: Boolean(appSettings.autoSendToDhdOnConfirm)
+        autoSendToDhdOnConfirm: Boolean(appSettings.autoSendToDhdOnConfirm),
+        metaAdAccountId: appSettings.metaAdAccountId || '',
+        metaCurrencyRate: appSettings.metaCurrencyRate ?? 245,
+        metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config))
     };
 
     return {
@@ -940,6 +944,47 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true });
         }
 
+        // ربط حساب إعلانات Meta Business (Ad Account) ومزامنة الحملات
+        if (pathname === '/api/meta-ads/accounts' && req.method === 'GET') {
+            const token = metaAds.getMetaAdsToken(appSettings, config);
+            const accounts = await metaAds.listAdAccounts(token);
+            return sendJson(res, 200, { ok: true, accounts });
+        }
+
+        if (pathname === '/api/meta-ads/sync' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const token = metaAds.getMetaAdsToken(appSettings, config);
+            const adAccountId = String(b.adAccountId || appSettings.metaAdAccountId || '').trim();
+            const datePreset = String(b.datePreset || 'last_30d').trim();
+            const currencyRate = Number(b.currencyRate || appSettings.metaCurrencyRate || 245) || 245;
+
+            const [existingCampaigns, inventory] = await Promise.all([
+                db.list('ad_campaigns'),
+                db.list('inventory')
+            ]);
+            const result = await metaAds.fetchMetaCampaignInsights({
+                token,
+                adAccountId,
+                datePreset,
+                currencyRate,
+                existingCampaigns,
+                inventory
+            });
+            for (const c of result.campaigns) {
+                await db.upsert('ad_campaigns', c);
+            }
+            if (adAccountId !== appSettings.metaAdAccountId || currencyRate !== appSettings.metaCurrencyRate) {
+                appSettings = await db.saveSettings({ metaAdAccountId: adAccountId, metaCurrencyRate: currencyRate });
+            }
+            return sendJson(res, 200, {
+                ok: true,
+                syncedCount: result.campaigns.length,
+                currency: result.accountCurrency,
+                rate: result.rate
+            });
+        }
+
         // الموظفان الذكيان (موظف المحاسبة + موظف تتبع الطلبيات)
         if ((pathname === '/api/agents/accounting' || pathname === '/api/agents/tracking') && req.method === 'POST') {
             const raw = await readRawBody(req);
@@ -985,6 +1030,15 @@ const server = http.createServer(async (req, res) => {
             };
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
+            }
+            if (b.metaAdsToken !== undefined && String(b.metaAdsToken).trim()) {
+                patch.metaAdsToken = String(b.metaAdsToken).trim();
+            }
+            if (b.metaAdAccountId !== undefined) {
+                patch.metaAdAccountId = String(b.metaAdAccountId || '').trim();
+            }
+            if (b.metaCurrencyRate !== undefined) {
+                patch.metaCurrencyRate = Math.max(1, Number(b.metaCurrencyRate) || 245);
             }
             appSettings = await db.saveSettings(patch);
             return sendJson(res, 200, { ok: true });
@@ -1164,6 +1218,23 @@ async function startWhatsApp() {
                 const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
 
                 // ===== أوامر الأدمن =====
+                if (isAdmin && (text === 'الغاء الباسورد' || text === 'إلغاء الباسورد' || text === 'حذف الباسورد')) {
+                    appSettings = await db.saveSettings({ dashboardPin: '' });
+                    await sendWhatsAppMessage(from, '🔓 تم إلغاء كلمة سر لوحة التحكم بنجاح! تقدر تدخل مباشرة للموقع وتعيّن كلمة سر جديدة من الإعدادات.');
+                    continue;
+                }
+
+                if (isAdmin && (text.startsWith('باسورد جديد ') || text.startsWith('تغيير الباسورد '))) {
+                    const newPin = rawText.trim().split(/\s+/).slice(2).join(' ').trim();
+                    if (newPin.length >= 3) {
+                        appSettings = await db.saveSettings({ dashboardPin: newPin });
+                        await sendWhatsAppMessage(from, `🔐 تم تغيير كلمة سر لوحة التحكم بنجاح إلى: *${newPin}*`);
+                    } else {
+                        await sendWhatsAppMessage(from, '⚠️ كلمة السر لازم تكون 3 أحرف أو أرقام على الأقل.');
+                    }
+                    continue;
+                }
+
                 if (isAdmin && (text === 'تقرير' || text === 'حالة')) {
                     console.log('📊 تم طلب التقرير الفوري عبر الواتساب...');
                     await sendDailyReport();

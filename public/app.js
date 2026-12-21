@@ -470,16 +470,20 @@ function renderFinance() {
     no_orders: ['badge-slate', 'لا توجد طلبيات']
   };
   document.getElementById('adsBody').innerHTML = (ads.campaigns || []).length === 0
-    ? '<tr><td colspan="11" class="empty">أضف حملتك الإعلانية (الفيسبوك/تيك توك) لحساب الـ CPA الحقيقي بعد الروتور والـ ROAS.</td></tr>'
+    ? '<tr><td colspan="12" class="empty">اربط حساب Meta Ads من الإعدادات ثم اضغط "سحب من Meta Ads"، أو أضف حملة يدوياً.</td></tr>'
     : ads.campaigns.map((c) => {
       const [vCls, vLbl] = verdictMap[c.verdict] || ['badge-slate', c.verdict];
+      const spendNote = c.rawSpend !== null && c.currency && c.currency !== 'DZD'
+        ? `<div class="text-muted" style="font-size:11px">${c.rawSpend} ${esc(c.currency)}</div>`
+        : '';
       return `<tr>
-        <td><b>${esc(c.name)}</b><div class="text-muted" style="font-size:11px">${esc(c.platform)} • ${esc(String(c.date || '').slice(0, 10))}</div></td>
+        <td><b>${esc(c.name)}</b><div class="text-muted" style="font-size:11px">${esc(c.platform)}${c.status ? ` • ${esc(c.status)}` : ''} • ${esc(String(c.date || '').slice(0, 10))}</div></td>
         <td>${esc(c.productName)}</td>
-        <td class="text-warn"><b>${fmtMoney(c.spend)}</b></td>
-        <td>${c.orders}</td>
+        <td class="text-warn"><b>${fmtMoney(c.spend)}</b>${spendNote}</td>
+        <td><b>${c.orders}</b><div class="text-muted" style="font-size:11px">CPA: ${fmtMoney(c.cpaOrder)}</div></td>
+        <td><span class="text-green">${c.confirmedOrders ?? c.orders}</span> / <span class="text-warn">${c.unconfirmedOrders ?? 0}</span></td>
+        <td><b>${c.sentToDhd ?? c.orders}</b></td>
         <td><span class="text-green">${c.delivered}</span> / <span class="text-red">${c.returned}</span></td>
-        <td>${fmtMoney(c.cpaOrder)}</td>
         <td><b>${fmtMoney(c.realCpa)}</b></td>
         <td><b>${c.roas}x</b></td>
         <td class="${c.netProfit >= 0 ? 'text-green' : 'text-red'}"><b>${fmtMoney(c.netProfit)}</b></td>
@@ -498,6 +502,8 @@ function renderSettingsAndBlacklist() {
   document.getElementById('setDefaultFee').value = st.defaultWilayaFee ?? 600;
   document.getElementById('setAutoConfirm').checked = Boolean(st.autoConfirmMessage);
   document.getElementById('setAutoDhd').checked = Boolean(st.autoSendToDhdOnConfirm);
+  document.getElementById('setMetaAccountId').value = st.metaAdAccountId || '';
+  document.getElementById('setMetaRate').value = st.metaCurrencyRate ?? 245;
 
   const bl = state.dashboard.blacklist || [];
   document.getElementById('blacklistBody').innerHTML = bl.length === 0
@@ -667,6 +673,41 @@ async function deleteAdCampaign(id) {
     toast('تم حذف الحملة');
     await loadDashboard();
   } catch (e) { toast(e.message, true); }
+}
+
+async function fetchMetaAdAccounts() {
+  try {
+    const res = await api('/api/meta-ads/accounts');
+    const sel = document.getElementById('metaAccountsSelect');
+    const accs = res.accounts || [];
+    if (accs.length === 0) {
+      toast('لم يتم العثور على حسابات إعلانية لهذا التوكن', true);
+      return;
+    }
+    sel.innerHTML = accs.map((a) => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.id)} - ${esc(a.currency)})</option>`).join('');
+    sel.style.display = 'block';
+    document.getElementById('setMetaAccountId').value = accs[0].id;
+    toast(`✅ تم جلب ${accs.length} حساب إعلانات`);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function syncMetaAdsNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const datePreset = document.getElementById('metaDatePreset')?.value || 'last_30d';
+    const res = await api('/api/meta-ads/sync', {
+      method: 'POST',
+      body: JSON.stringify({ datePreset })
+    });
+    toast(`✅ تم سحب ${res.syncedCount} حملة من Meta Ads (${res.currency})`);
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function removeBlacklist(phone) {
@@ -921,9 +962,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     const pin = document.getElementById('setPin').value.trim();
     if (pin) body.dashboardPin = pin;
+    const metaTok = document.getElementById('setMetaAdsToken').value.trim();
+    if (metaTok) body.metaAdsToken = metaTok;
+    body.metaAdAccountId = document.getElementById('setMetaAccountId').value.trim();
+    body.metaCurrencyRate = Number(document.getElementById('setMetaRate').value) || 245;
     try {
       await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
       document.getElementById('setPin').value = '';
+      document.getElementById('setMetaAdsToken').value = '';
       toast('✅ تم حفظ الإعدادات');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }

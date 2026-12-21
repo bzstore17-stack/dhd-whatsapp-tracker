@@ -102,12 +102,21 @@ function parseShopifyOrder(payload, settings = {}) {
     const orderName = String(payload?.name || `#${payload?.order_number || payload?.id || Date.now()}`);
     const shopifyId = String(payload?.id || `local_${Date.now()}`);
 
+    let utmCampaign = getNoteAttr(payload, ['utm_campaign', 'campaign']);
+    if (!utmCampaign && payload?.landing_site) {
+        try {
+            const u = new URL(payload.landing_site, 'https://example.com');
+            utmCampaign = u.searchParams.get('utm_campaign') || '';
+        } catch (e) {}
+    }
+
     return {
         _id: `sh_${shopifyId}`,
         source: 'shopify',
         shopifyOrderId: shopifyId,
         shopifyOrderName: orderName,
         reference: orderName.replace('#', 'SH-'),
+        utmCampaign: String(utmCampaign || '').trim(),
         customerName,
         phone,
         phone2: '',

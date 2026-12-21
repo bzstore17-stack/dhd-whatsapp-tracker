@@ -311,22 +311,64 @@ function computeFinancialSummary({
             }
         }
 
-        const cpaOrder = campOrders > 0 ? Math.round(spend / campOrders) : 0;
+        // تتبع مسار شوبيفاي -> تأكيد -> DHD لهذه الحملة
+        let shBrought = 0;
+        let shConfirmed = 0;
+        let shUnconfirmed = 0;
+        let shSentDhd = 0;
+        const campNameClean = stripText(camp.name || '');
+
+        for (const sh of shopifyOrders) {
+            const utmClean = stripText(sh.utmCampaign || '');
+            let shMatch = isAllStore || (utmClean && (utmClean === campNameClean || utmClean === String(camp.metaCampaignId || '')));
+            if (!shMatch && !isAllStore) {
+                for (const it of (sh.items || [])) {
+                    const invMatch = matchInventoryProduct(inventory, it);
+                    if ((matchedProd && invMatch && invMatch._id === matchedProd._id) ||
+                        stripText(it.name).includes(targetProduct) ||
+                        targetProduct.includes(stripText(it.name))) {
+                        shMatch = true;
+                        break;
+                    }
+                }
+            }
+            if (!shMatch) continue;
+            shBrought++;
+            if (sh.confirmationStatus === 'confirmed' || sh.confirmationStatus === 'sent_to_dhd') shConfirmed++;
+            else shUnconfirmed++;
+            if (sh.confirmationStatus === 'sent_to_dhd') shSentDhd++;
+        }
+
+        const broughtOrders = Math.max(shBrought, campOrders);
+        const confirmedOrders = shBrought > 0 ? shConfirmed : campOrders;
+        const unconfirmedOrders = shUnconfirmed;
+        const sentToDhd = Math.max(shSentDhd, campOrders);
+
+        const cpaOrder = broughtOrders > 0 ? Math.round(spend / broughtOrders) : 0;
         const realCpa = campDelivered > 0 ? Math.round(spend / campDelivered) : 0;
         const roas = spend > 0 ? Number((campRevenue / spend).toFixed(2)) : 0;
         const netProfit = campRevenue - spend - campCogs - campDelivFees - campReturnFees;
         const verdict = campDelivered === 0
-            ? (campOrders > 0 ? 'pending' : 'no_orders')
+            ? (broughtOrders > 0 ? 'pending' : 'no_orders')
             : (netProfit > 0 ? 'profitable' : 'loss');
 
         return {
             _id: camp._id,
+            source: camp.source || 'manual',
+            status: camp.status || '',
             name: camp.name || camp.productName || 'حملة إعلانية',
             platform: camp.platform || 'Facebook',
             productName: camp.productName || 'كل المتجر',
             spend,
+            rawSpend: camp.rawSpend ?? null,
+            currency: camp.currency || 'DZD',
+            impressions: camp.impressions || 0,
+            clicks: camp.clicks || 0,
             date: camp.date || '',
-            orders: campOrders,
+            orders: broughtOrders,
+            confirmedOrders,
+            unconfirmedOrders,
+            sentToDhd,
             delivered: campDelivered,
             returned: campReturned,
             cpaOrder,
