@@ -2,8 +2,16 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>BZ STORE — نظام إدارة وتتبع الطلبيات والمحاسبة</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#0b1424">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="BZ STORE">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -47,6 +55,7 @@
         <div class="status-row"><span><i id="stDbDot" class="dot"></i> قاعدة البيانات</span><b id="stDbTxt">...</b></div>
         <div class="status-row"><span><i id="stDhdDot" class="dot"></i> DHD API</span><b id="stDhdTxt">...</b></div>
         <a id="qrLinkSidebar" href="/qr" class="btn btn-sm btn-warn" style="display:none;margin-top:4px;text-align:center">🔑 ربط واتساب (QR)</a>
+        <button id="installPwaSidebarBtn" type="button" class="btn btn-sm btn-primary" style="display:none;margin-top:4px" onclick="installPwa()">📲 تثبيت التطبيق</button>
       </div>
     </aside>
 
@@ -70,6 +79,8 @@
             <p id="overviewUpdated">جاري تحميل البيانات...</p>
           </div>
           <div class="topbar-actions">
+            <button id="installPwaBtn" type="button" class="btn btn-primary" style="display:none" onclick="installPwa()">📲 تثبيت كتطبيق</button>
+            <button id="alertControlBtn" type="button" class="btn" onclick="toggleAlertsAndTest()">🔔 التنبيهات: مفعلة</button>
             <button class="btn btn-info" onclick="openNewOrderModal()">+ طلبية يدوية / تجريبية</button>
             <button class="btn" onclick="syncDhdNow(this)">🔄 تحديث DHD</button>
             <a class="btn btn-primary" href="/api/export.csv">📥 تصدير Excel</a>

@@ -566,9 +566,13 @@ const server = http.createServer(async (req, res) => {
             }
         }
 
-        // 📁 الملفات الثابتة للوحة التحكم
+        // 📁 الملفات الثابتة للوحة التحكم وتطبيق الهاتف (PWA)
         if (pathname === '/styles.css') return serveStatic(res, 'styles.css', 'text/css; charset=utf-8');
         if (pathname === '/app.js') return serveStatic(res, 'app.js', 'application/javascript; charset=utf-8');
+        if (pathname === '/manifest.json') return serveStatic(res, 'manifest.json', 'application/manifest+json; charset=utf-8');
+        if (pathname === '/sw.js') return serveStatic(res, 'sw.js', 'application/javascript; charset=utf-8');
+        if (pathname === '/icons/icon-192.png') return serveStatic(res, path.join('icons', 'icon-192.png'), 'image/png');
+        if (pathname === '/icons/icon-512.png') return serveStatic(res, path.join('icons', 'icon-512.png'), 'image/png');
 
         // 🔑 صفحة ربط الواتساب (QR / Pairing)
         if (pathname === '/qr') {

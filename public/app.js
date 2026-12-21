@@ -9,6 +9,137 @@ const state = {
   agentHistory: { accounting: [], tracking: [] }
 };
 
+// ===== PWA, Sound & Live Notifications =====
+let deferredInstallPrompt = null;
+let swRegistration = null;
+let audioCtx = null;
+let alertsEnabled = localStorage.getItem('bz_alerts_enabled') !== '0';
+
+function getAudioCtx() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) audioCtx = new Ctx();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function playAlertSound(kind = 'order') {
+  if (!alertsEnabled) return;
+  try {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const notes = kind === 'confirm'
+      ? [587.33, 783.99, 1046.5]   // D5 -> G5 -> C6 (نجاح)
+      : [659.25, 880.0, 1174.66];  // E5 -> A5 -> D6 (طلبية جديدة)
+    const now = ctx.currentTime;
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      gain.gain.setValueAtTime(0.001, now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + i * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.11);
+      osc.stop(now + i * 0.11 + 0.3);
+    });
+  } catch (e) {}
+}
+
+function updateAlertBtnUI() {
+  const btn = document.getElementById('alertControlBtn');
+  if (btn) {
+    btn.textContent = alertsEnabled ? '🔔 التنبيهات: مفعلة' : '🔕 التنبيهات: صامتة';
+    btn.className = alertsEnabled ? 'btn btn-info' : 'btn';
+  }
+}
+
+async function sendLiveNotification(title, body, url = '/#orders', soundKind = 'order') {
+  if (!alertsEnabled) return;
+  playAlertSound(soundKind);
+  toast(`${title} — ${body}`);
+  try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const opts = {
+      body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      vibrate: [180, 80, 180],
+      data: { url }
+    };
+    try {
+      if (swRegistration && swRegistration.showNotification) {
+        await swRegistration.showNotification(title, opts);
+      } else {
+        new Notification(title, opts);
+      }
+    } catch (e) {}
+  }
+}
+
+async function toggleAlertsAndTest() {
+  alertsEnabled = !alertsEnabled;
+  localStorage.setItem('bz_alerts_enabled', alertsEnabled ? '1' : '0');
+  updateAlertBtnUI();
+  if (alertsEnabled) {
+    getAudioCtx();
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch (e) {}
+    }
+    await sendLiveNotification('🔔 تم تفعيل التنبيهات الصوتية', 'ستصلك إشعارات وصوت فوري عند كل طلبية أو تأكيد جديد.', '/#orders', 'confirm');
+  } else {
+    toast('🔕 تم إيقاف صوت وإشعارات التنبيهات');
+  }
+}
+
+async function installPwa() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice.catch(() => ({}));
+    if (choice.outcome === 'accepted') {
+      toast('📲 جاري تثبيت تطبيق BZ STORE على هاتفك!');
+    }
+    deferredInstallPrompt = null;
+    ['installPwaBtn', 'installPwaSidebarBtn'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+  } else {
+    toast('📲 للتثبيت على أندرويد: اضغط قائمة المتصفح (⋮) ثم "إضافة إلى الشاشة الرئيسية" أو "تثبيت التطبيق"');
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  ['installPwaBtn', 'installPwaSidebarBtn'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'inline-flex';
+  });
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  toast('✅ تم تثبيت تطبيق BZ STORE على جهازك بنجاح!');
+});
+
+['pointerdown', 'keydown'].forEach((ev) => {
+  window.addEventListener(ev, () => { if (alertsEnabled) getAudioCtx(); }, { once: true, passive: true });
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js')
+      .then((reg) => { swRegistration = reg; })
+      .catch(() => {});
+  });
+}
+
 function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -527,10 +658,36 @@ function renderAll() {
   renderSettingsAndBlacklist();
 }
 
+function checkLiveChanges(prevDash, nextDash) {
+  if (!prevDash || !nextDash) return;
+  const prevMap = new Map((prevDash.shopifyOrders || []).map((o) => [String(o.id || o.shopifyOrderId || o.reference), o]));
+  for (const o of (nextDash.shopifyOrders || [])) {
+    const key = String(o.id || o.shopifyOrderId || o.reference);
+    const old = prevMap.get(key);
+    if (!old) {
+      sendLiveNotification(
+        '🛒 طلبية جديدة!',
+        `${o.customerName || 'زبون'} • ${o.productName || ''} (${fmtMoney(o.total)})`,
+        '/#orders',
+        'order'
+      );
+    } else if (old.confirmationStatus !== o.confirmationStatus && (o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd')) {
+      sendLiveNotification(
+        '✅ تم تأكيد طلبية!',
+        `${o.customerName || 'زبون'} أكّد طلبيته (${o.shopifyOrderName || o.reference || ''})`,
+        '/#orders',
+        'confirm'
+      );
+    }
+  }
+}
+
 async function loadDashboard() {
   try {
+    const prevDash = state.dashboard;
     state.dashboard = await api('/api/dashboard');
     renderAll();
+    checkLiveChanges(prevDash, state.dashboard);
   } catch (e) {
     if (e.message !== 'مطلوب تسجيل الدخول') toast(e.message, true);
   }
@@ -975,7 +1132,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (err) { toast(err.message, true); }
   });
 
+  updateAlertBtnUI();
   await loadWilayas();
   await loadDashboard();
-  setInterval(loadDashboard, 60000);
+  setInterval(() => {
+    if (document.visibilityState === 'visible') loadDashboard();
+  }, 20000);
 });
