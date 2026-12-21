@@ -132,6 +132,7 @@
           </div>
           <div class="topbar-actions">
             <button class="btn btn-primary" onclick="openNewOrderModal()">+ طلبية جديدة / تجربة</button>
+            <button class="btn btn-warn" onclick="syncShopifyDraftsNow(this)">📝 فحص Draft Orders</button>
             <button class="btn" onclick="syncDhdNow(this)">🔄 مزامنة DHD</button>
             <a class="btn btn-info" href="/api/export.csv">📥 CSV</a>
           </div>
@@ -145,6 +146,7 @@
           <div id="shopifyFilterChips" class="chip-group">
             <button class="chip active" data-sh-filter="all">الكل</button>
             <button class="chip" data-sh-filter="pending_confirmation">بانتظار التأكيد</button>
+            <button class="chip" data-sh-filter="draft_pending">📝 مسودات (Draft)</button>
             <button class="chip" data-sh-filter="no_answer">📵 لم يرد</button>
             <button class="chip" data-sh-filter="phone_off">🔇 الهاتف مغلق</button>
             <button class="chip" data-sh-filter="sent_to_dhd">مؤكدة ومبعوثة لـ DHD</button>
@@ -542,6 +544,15 @@
             </div>
 
             <div class="field" style="margin-bottom:14px">
+              <label>1.5 رابط Webhook لطلبات المسودة (Shopify Draft Orders)</label>
+              <div class="copy-box">
+                <code id="shopifyDraftWebhookUrl">...</code>
+                <button type="button" class="btn btn-sm" onclick="copyText('shopifyDraftWebhookUrl')">نسخ</button>
+              </div>
+              <span class="text-muted" style="font-size:12px">في Shopify Webhooks اختر: Draft order creation (أو فعّل الفحص التلقائي بالأسفل)</span>
+            </div>
+
+            <div class="field" style="margin-bottom:14px">
               <label>2. رابط Webhook في Meta (Messenger / Instagram)</label>
               <div class="copy-box">
                 <code id="metaWebhookUrl">...</code>
@@ -672,6 +683,21 @@
                   <div class="text-muted" style="font-size:12px">كل طلبية جديدة أو تأكيد أو تتبع ينزل لحظياً في الشيت</div>
                 </div>
                 <input id="setGoogleSheetAutoSync" type="checkbox">
+              </label>
+              <div class="field">
+                <label>نطاق متجر Shopify (للفحص المباشر لطلبات Draft)</label>
+                <input id="setShopifyDomain" class="input" placeholder="bz-store-8167.myshopify.com" dir="ltr">
+              </div>
+              <div class="field">
+                <label>Shopify Admin API Token (اختياري — shpat_...)</label>
+                <input id="setShopifyAdminToken" type="password" class="input" placeholder="shpat_... (اتركه فارغاً لعدم التغيير)" dir="ltr">
+              </div>
+              <label class="toggle-row">
+                <div>
+                  <b>استرجاع طلبات الـ Draft تلقائياً عبر واتساب</b>
+                  <div class="text-muted" style="font-size:12px">عند رصد مسودة (Draft Order) يبعث للزبون رسالة استكمال وتأكيد الطلبية</div>
+                </div>
+                <input id="setAutoRecoverDrafts" type="checkbox">
               </label>
             </div>
 

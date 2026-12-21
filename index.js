@@ -12,7 +12,7 @@ const dhd = require('./dhd');
 const metaAds = require('./metaAds');
 const googleSheets = require('./googleSheets');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
-const { verifyShopifyHmac, parseShopifyOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage } = require('./shopify');
+const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
 // 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
@@ -341,6 +341,45 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
     return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent };
 }
 
+async function handleIncomingDraftOrder(draftPayload) {
+    if (!draftPayload || draftPayload.status === 'completed') {
+        return { skipped: true };
+    }
+    const draftOrder = parseShopifyDraftOrder(draftPayload, appSettings);
+    const existing = await db.get('shopify_orders', draftOrder._id);
+    if (existing) return { duplicate: true, order: existing };
+
+    const phoneNorm = db.normalizePhoneDigits(draftOrder.phone);
+    if (phoneNorm) {
+        const all = await db.list('shopify_orders');
+        const alreadyReal = all.find((o) => !o.isDraft && db.normalizePhoneDigits(o.phone) === phoneNorm && Math.abs(Date.now() - new Date(o.createdAt || 0).getTime()) < 30 * 60 * 1000);
+        if (alreadyReal) return { skipped: true, reason: 'already_ordered' };
+    }
+
+    await db.upsert('shopify_orders', draftOrder);
+    googleSheets.pushOrderToGoogleSheet(draftOrder, appSettings).catch(() => {});
+
+    let waSent = false;
+    if (appSettings.autoRecoverDrafts !== false && isConnected && draftOrder.phone) {
+        const waId = formatWhatsAppNumber(draftOrder.phone);
+        if (waId) {
+            try {
+                await sendWhatsAppMessage(waId, buildDraftRecoveryMessage(draftOrder, getStoreName()));
+                waSent = true;
+                draftOrder.lastConfirmSentAt = new Date().toISOString();
+                draftOrder.history = [...(draftOrder.history || []), { at: draftOrder.lastConfirmSentAt, event: 'تم إرسال رسالة استرجاع المسودة (Draft) عبر واتساب' }];
+                await db.upsert('shopify_orders', draftOrder);
+            } catch (e) {}
+        }
+    }
+
+    await sendToAdmins(
+        `📝 *طلبية مسودة (Draft Order) في Shopify!*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}* (${draftOrder.phone || 'بدون رقم'})\n📍 ${draftOrder.wilaya} - ${draftOrder.commune}\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*\n${waSent ? '📨 تم إرسال رسالة استرجاع للزبون في الواتساب.' : '⏳ بانتظار المراجعة من لوحة التحكم.'}`
+    ).catch(() => {});
+
+    return { ok: true, order: draftOrder, waSent };
+}
+
 // ===== مصادقة لوحة التحكم وصلاحيات الفريق =====
 function hashStaffPassword(pw) {
     return crypto.createHmac('sha256', SESSION_SECRET).update(`staff_pw:${String(pw || '')}`).digest('hex');
@@ -599,6 +638,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
         googleSheetConfigured: Boolean(appSettings.googleSheetWebhookUrl),
         googleAppsScriptTemplate: isStaffOnly ? '' : googleSheets.getAppsScriptTemplate(),
+        shopifyStoreDomain: isStaffOnly ? '' : (appSettings.shopifyStoreDomain || 'bz-store-8167.myshopify.com'),
+        shopifyAdminConfigured: Boolean(appSettings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN),
+        autoRecoverDrafts: appSettings.autoRecoverDrafts !== false,
         staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, role: u.role || 'confirm_only', createdAt: u.createdAt }))
     };
 
@@ -684,6 +726,27 @@ const server = http.createServer(async (req, res) => {
                 await handleIncomingShopifyOrder(parsedOrder);
             } catch (e) {
                 console.error('❌ خطأ معالجة طلبية Shopify:', e.message);
+            }
+            return;
+        }
+
+        // 📝 Shopify Webhook (draft_orders/create & draft_orders/update)
+        if (pathname === '/webhooks/shopify/draft-orders' && req.method === 'POST') {
+            const rawBody = await readRawBody(req);
+            const secret = process.env.SHOPIFY_WEBHOOK_SECRET || '';
+            const hmacHeader = req.headers['x-shopify-hmac-sha256'];
+            const check = verifyShopifyHmac(rawBody, hmacHeader, secret);
+            if (!check.ok) {
+                res.writeHead(401);
+                return res.end('Invalid HMAC');
+            }
+            res.writeHead(200, { 'Content-Type': 'text/plain' });
+            res.end('OK');
+            try {
+                const payload = JSON.parse(rawBody.toString('utf8'));
+                await handleIncomingDraftOrder(payload);
+            } catch (e) {
+                console.error('❌ خطأ معالجة Draft Order:', e.message);
             }
             return;
         }
@@ -1437,6 +1500,18 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, out);
         }
 
+        // 🔍 فحص وسحب طلبات الـ Draft المفتوحة من Shopify Admin API
+        if (pathname === '/api/shopify/draft-orders/sync' && req.method === 'POST') {
+            const drafts = await fetchShopifyDraftOrders(appSettings);
+            let added = 0;
+            for (const d of drafts) {
+                const r = await handleIncomingDraftOrder(d);
+                if (r && r.ok) added++;
+            }
+            await logActivity('الفريق', 'فحص طلبات Draft من Shopify', `المفتوحة: ${drafts.length} | الجديدة: ${added}`);
+            return sendJson(res, 200, { ok: true, totalOpen: drafts.length, added, message: `📝 تم فحص ${drafts.length} طلبية Draft (جديد: ${added})` });
+        }
+
         // حفظ الإعدادات
         if (pathname === '/api/settings' && req.method === 'POST') {
             const raw = await readRawBody(req);
@@ -1458,6 +1533,9 @@ const server = http.createServer(async (req, res) => {
             if (b.partner2Share !== undefined) patch.partner2Share = Math.min(100, Math.max(0, Number(b.partner2Share) || 50));
             if (b.googleSheetWebhookUrl !== undefined) patch.googleSheetWebhookUrl = String(b.googleSheetWebhookUrl || '').trim();
             if (b.googleSheetAutoSync !== undefined) patch.googleSheetAutoSync = Boolean(b.googleSheetAutoSync);
+            if (b.shopifyStoreDomain !== undefined) patch.shopifyStoreDomain = String(b.shopifyStoreDomain || '').trim();
+            if (b.shopifyAdminToken !== undefined && String(b.shopifyAdminToken).trim()) patch.shopifyAdminToken = String(b.shopifyAdminToken).trim();
+            if (b.autoRecoverDrafts !== undefined) patch.autoRecoverDrafts = Boolean(b.autoRecoverDrafts);
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
             }
@@ -1851,7 +1929,7 @@ async function startWhatsApp() {
                 if (rawText.trim()) {
                     const shOrders = await db.list('shopify_orders');
                     let pendingOrder = shOrders.find((o) =>
-                        o.confirmationStatus === 'pending_confirmation' &&
+                        (o.confirmationStatus === 'pending_confirmation' || o.confirmationStatus === 'draft_pending') &&
                         db.normalizePhoneDigits(o.phone) === senderNorm &&
                         senderNorm !== ''
                     );

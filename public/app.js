@@ -251,6 +251,9 @@ function renderStatus() {
 
   const origin = window.location.origin;
   document.getElementById('shopifyWebhookUrl').textContent = `${origin}/webhooks/shopify/orders-create`;
+  if (document.getElementById('shopifyDraftWebhookUrl')) {
+    document.getElementById('shopifyDraftWebhookUrl').textContent = `${origin}/webhooks/shopify/draft-orders`;
+  }
   document.getElementById('metaWebhookUrl').textContent = `${origin}/webhook`;
   document.getElementById('qrPageUrl').textContent = `${origin}/qr`;
 
@@ -387,6 +390,7 @@ function renderOrders() {
 
   const shStatusBadge = {
     pending_confirmation: ['badge-amber', '⏳ بانتظار التأكيد'],
+    draft_pending: ['badge-purple', '📝 مسودة (Draft)'],
     confirmed: ['badge-blue', '✅ مؤكدة'],
     sent_to_dhd: ['badge-green', '🚚 أُرسلت لـ DHD'],
     no_answer: ['badge-amber', '📵 لم يرد'],
@@ -426,7 +430,7 @@ function renderOrders() {
 
       return `<tr>
         <td><input type="checkbox" class="ord-select-cb" value="${oid}" onchange="updateBulkSelectionBar()"></td>
-        <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
+        <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isDraft ? '<div class="badge badge-purple" style="font-size:10px;margin-top:3px">Draft</div>' : ''}${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
         <td>
           <b>${esc(o.customerName)}</b>
           <div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>
@@ -813,6 +817,10 @@ function renderSettingsAndBlacklist() {
     document.getElementById('setGoogleSheetUrl').value = st.googleSheetWebhookUrl || '';
     document.getElementById('setGoogleSheetAutoSync').checked = Boolean(st.googleSheetAutoSync);
   }
+  if (document.getElementById('setShopifyDomain')) {
+    document.getElementById('setShopifyDomain').value = st.shopifyStoreDomain || 'bz-store-8167.myshopify.com';
+    document.getElementById('setAutoRecoverDrafts').checked = st.autoRecoverDrafts !== false;
+  }
   state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
 
   const staffBody = document.getElementById('staffUsersBody');
@@ -1054,6 +1062,19 @@ function fillWaTemplate(kind) {
     address: `مرحباً ${o.customerName} 👋\nبخصوص طلبيتك رقم *${num}* (${o.wilaya} - ${o.commune})، يرجى تأكيد العنوان الدقيق لتسريع التوصيل مع الموزع! 💚`
   };
   document.getElementById('waChatMsg').value = templates[kind] || '';
+}
+
+async function syncShopifyDraftsNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/shopify/draft-orders/sync', { method: 'POST' });
+    toast(res.message || '📝 تم فحص طلبات Draft');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function syncGoogleSheetNow(btn) {
@@ -1586,8 +1607,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       partner2Name: document.getElementById('setPartner2Name').value.trim() || 'الشريك 2',
       partner2Share: Number(document.getElementById('setPartner2Share').value) || 50,
       googleSheetWebhookUrl: document.getElementById('setGoogleSheetUrl')?.value.trim() || '',
-      googleSheetAutoSync: Boolean(document.getElementById('setGoogleSheetAutoSync')?.checked)
+      googleSheetAutoSync: Boolean(document.getElementById('setGoogleSheetAutoSync')?.checked),
+      shopifyStoreDomain: document.getElementById('setShopifyDomain')?.value.trim() || '',
+      autoRecoverDrafts: Boolean(document.getElementById('setAutoRecoverDrafts')?.checked)
     };
+    const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
+    if (shAdm) body.shopifyAdminToken = shAdm;
     const pin = document.getElementById('setPin').value.trim();
     if (pin) body.dashboardPin = pin;
     const metaTok = document.getElementById('setMetaAdsToken').value.trim();

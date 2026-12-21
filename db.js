@@ -173,6 +173,9 @@ async function getSettings(defaults = {}) {
         partner2Share: 50,
         googleSheetWebhookUrl: '',
         googleSheetAutoSync: false,
+        shopifyStoreDomain: 'bz-store-8167.myshopify.com',
+        shopifyAdminToken: '',
+        autoRecoverDrafts: true,
         staffUsers: [],
         ...defaults,
         ...(doc || {})

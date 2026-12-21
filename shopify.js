@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const axios = require('axios');
 const { resolveWilayaAndCommune, getDeliveryFee } = require('./dhd');
 
 function verifyShopifyHmac(rawBodyBuffer, hmacHeader, secret) {
@@ -225,9 +226,64 @@ _(أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب �
     );
 }
 
+function parseShopifyDraftOrder(payload, settings = {}) {
+    const order = parseShopifyOrder(payload, settings);
+    const draftId = String(payload?.id || Date.now());
+    const draftName = String(payload?.name || `#D-${draftId.slice(-4)}`);
+    return {
+        ...order,
+        _id: `sh_draft_${draftId}`,
+        source: 'shopify_draft',
+        isDraft: true,
+        draftOrderId: draftId,
+        draftStatus: String(payload?.status || 'open'),
+        shopifyOrderName: draftName,
+        reference: draftName.replace('#', 'DRF-'),
+        confirmationStatus: 'draft_pending',
+        history: [
+            { at: new Date().toISOString(), event: 'استلام طلبية مسودة (Draft Order) من شوبيفاي' }
+        ]
+    };
+}
+
+function buildDraftRecoveryMessage(order, storeName = 'BZ STORE') {
+    const itemsLines = (order.items || [])
+        .map((i) => `• ${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}`)
+        .join('\n');
+    return (
+`مرحباً *${order.customerName}* 👋
+
+لاحظنا أنك بدأت طلبية من متجر *${storeName}* (رقم *${order.shopifyOrderName || order.reference}*) ومازال ما تأكدتش:
+
+${itemsLines || '• طلبية جديدة'}
+📍 الولاية: *${order.wilaya}* — ${order.commune}
+💰 السعر: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
+
+إذا مازلت حاب تكمل الطلبية وتصلك مع *DHD Express*:
+✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن وإرسالها لك! 💚`
+    );
+}
+
+async function fetchShopifyDraftOrders(settings = {}) {
+    const rawDomain = String(settings.shopifyStoreDomain || process.env.SHOPIFY_STORE_DOMAIN || '').trim();
+    const token = String(settings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN || '').trim();
+    if (!rawDomain || !token) {
+        throw new Error('يرجى إدخال رابط متجر Shopify و Admin API Token في الإعدادات أولاً');
+    }
+    const domain = rawDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const res = await axios.get(`https://${domain}/admin/api/2024-10/draft_orders.json?status=open&limit=50`, {
+        headers: { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' },
+        timeout: 15000
+    });
+    return Array.isArray(res.data?.draft_orders) ? res.data.draft_orders : [];
+}
+
 module.exports = {
     verifyShopifyHmac,
     parseShopifyOrder,
+    parseShopifyDraftOrder,
     buildConfirmationMessage,
-    buildSecondConfirmButtonMessage
+    buildSecondConfirmButtonMessage,
+    buildDraftRecoveryMessage,
+    fetchShopifyDraftOrders
 };
