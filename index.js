@@ -10,6 +10,7 @@ const pino = require('pino');
 const db = require('./db');
 const dhd = require('./dhd');
 const metaAds = require('./metaAds');
+const googleSheets = require('./googleSheets');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
@@ -223,6 +224,7 @@ async function dispatchOrderToDhd(order) {
         order.history = [...(order.history || []), { at: new Date().toISOString(), event: `تم تسجيلها في DHD Express (${result.tracking})` }];
         await db.upsert('shopify_orders', order);
         await deductStockForOrder(order);
+        googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
 
         // إشعار الزبون برقم التتبع
         const waId = formatWhatsAppNumber(order.phone);
@@ -312,6 +314,7 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
     }
 
     await db.upsert('shopify_orders', order);
+    googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
 
     const shouldSendWa = sendWaOverride !== null ? sendWaOverride : Boolean(appSettings.autoConfirmMessage);
     let waSent = false;
@@ -338,9 +341,14 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
     return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent };
 }
 
-// ===== مصادقة لوحة التحكم (Cookie موقعة بـ HMAC) =====
-function makeSessionToken(password) {
-    return crypto.createHmac('sha256', SESSION_SECRET).update(`bz_auth:${password}`).digest('hex');
+// ===== مصادقة لوحة التحكم وصلاحيات الفريق =====
+function hashStaffPassword(pw) {
+    return crypto.createHmac('sha256', SESSION_SECRET).update(`staff_pw:${String(pw || '')}`).digest('hex');
+}
+
+function makeSessionToken(password, role = 'admin', userId = 'admin') {
+    const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`bz_auth:${password}:${role}:${userId}`).digest('hex');
+    return `${role}|${userId}|${sig}`;
 }
 
 function parseCookies(req) {
@@ -357,19 +365,48 @@ function parseCookies(req) {
     return out;
 }
 
-function isAuthenticated(req) {
+function getSessionUser(req) {
     const pw = getDashboardPassword();
-    if (!pw) return true;
+    if (!pw) return { role: 'admin', name: 'الأدمن' };
     const cookies = parseCookies(req);
     const token = cookies.bz_session || '';
-    const expected = makeSessionToken(pw);
+    if (!token) return null;
+
+    const parts = token.split('|');
+    if (parts.length === 3) {
+        const [role, userId] = parts;
+        if (role === 'admin') {
+            const expected = makeSessionToken(pw, 'admin', 'admin');
+            try {
+                const a = Buffer.from(token, 'utf8');
+                const b = Buffer.from(expected, 'utf8');
+                if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { role: 'admin', name: 'الأدمن' };
+            } catch (e) {}
+        } else if (role === 'confirm_only' || role === 'staff') {
+            const staff = (appSettings.staffUsers || []).find((u) => u._id === userId);
+            if (staff) {
+                const expected = makeSessionToken(staff.passwordHash, staff.role || 'confirm_only', staff._id);
+                try {
+                    const a = Buffer.from(token, 'utf8');
+                    const b = Buffer.from(expected, 'utf8');
+                    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+                        return { role: staff.role || 'confirm_only', name: staff.username || 'موظف' };
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+    const legacy = crypto.createHmac('sha256', SESSION_SECRET).update(`bz_auth:${pw}`).digest('hex');
     try {
         const a = Buffer.from(token, 'utf8');
-        const b = Buffer.from(expected, 'utf8');
-        return a.length === b.length && crypto.timingSafeEqual(a, b);
-    } catch (e) {
-        return false;
-    }
+        const b = Buffer.from(legacy, 'utf8');
+        if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { role: 'admin', name: 'الأدمن' };
+    } catch (e) {}
+    return null;
+}
+
+function isAuthenticated(req) {
+    return Boolean(getSessionUser(req));
 }
 
 function readRawBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -509,7 +546,8 @@ _(وإذا حاب تلغيها أرسل كلمة *إلغاء*)_`;
     return sent;
 }
 
-async function buildDashboardPayload() {
+async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
+    const isStaffOnly = sessionUser && sessionUser.role === 'confirm_only';
     const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
@@ -556,7 +594,12 @@ async function buildDashboardPayload() {
         partner2Share: appSettings.partner2Share ?? 50,
         metaAdAccountId: appSettings.metaAdAccountId || '',
         metaCurrencyRate: appSettings.metaCurrencyRate ?? 245,
-        metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config))
+        metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config)),
+        googleSheetWebhookUrl: isStaffOnly ? '' : (appSettings.googleSheetWebhookUrl || ''),
+        googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
+        googleSheetConfigured: Boolean(appSettings.googleSheetWebhookUrl),
+        googleAppsScriptTemplate: isStaffOnly ? '' : googleSheets.getAppsScriptTemplate(),
+        staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, role: u.role || 'confirm_only', createdAt: u.createdAt }))
     };
 
     const sortedActivity = activityLogs
@@ -565,6 +608,8 @@ async function buildDashboardPayload() {
         .slice(0, 50);
 
     return {
+        userRole: sessionUser?.role || 'admin',
+        userName: sessionUser?.name || 'الأدمن',
         status: {
             whatsappConnected: isConnected,
             phone: config.my_phone_number,
@@ -579,17 +624,25 @@ async function buildDashboardPayload() {
             authEnabled: Boolean(getDashboardPassword())
         },
         settings: safeSettings,
-        summary,
+        summary: isStaffOnly ? {
+            revenue: { delivered: 0, collected: 0, pendingDhdCash: 0, inTransit: 0 },
+            costs: { deliveryFees: 0, returnFees: 0, cogs: 0, operatingExpenses: 0, supplierPurchases: 0, expensesByCategory: {}, unmatchedCostOrders: 0 },
+            profit: { gross: 0, net: 0 },
+            cashbox: { balance: 0, capitalIn: 0, manualCashIn: 0, withdrawals: 0 },
+            inventory: summary.inventory,
+            orders: summary.orders,
+            shopify: summary.shopify
+        } : summary,
         shopifyOrders,
         dhdOrders,
-        inventory,
-        stockMovements,
-        expenses,
-        capitalLogs,
-        dhdSettlements,
-        adCampaigns,
+        inventory: isStaffOnly ? [] : inventory,
+        stockMovements: isStaffOnly ? [] : stockMovements,
+        expenses: isStaffOnly ? [] : expenses,
+        capitalLogs: isStaffOnly ? [] : capitalLogs,
+        dhdSettlements: isStaffOnly ? [] : dhdSettlements,
+        adCampaigns: isStaffOnly ? [] : adCampaigns,
         blacklist,
-        activityLogs: sortedActivity
+        activityLogs: isStaffOnly ? [] : sortedActivity
     };
 }
 
@@ -808,14 +861,24 @@ const server = http.createServer(async (req, res) => {
             return res.end();
         }
 
-        // 🔐 تسجيل الدخول
+        // 🔐 تسجيل الدخول (الأدمن أو موظف التأكيد)
         if (pathname === '/api/login' && req.method === 'POST') {
             const raw = await readRawBody(req);
-            const { password } = JSON.parse(raw.toString('utf8') || '{}');
+            const { password, username } = JSON.parse(raw.toString('utf8') || '{}');
+            const pwInput = String(password || '').trim();
             const expectedPw = getDashboardPassword();
-            if (!expectedPw || String(password || '').trim() === expectedPw) {
-                const token = makeSessionToken(expectedPw);
-                return sendJson(res, 200, { ok: true }, {
+            if (!expectedPw || pwInput === expectedPw) {
+                const token = makeSessionToken(expectedPw, 'admin', 'admin');
+                return sendJson(res, 200, { ok: true, role: 'admin' }, {
+                    'Set-Cookie': `bz_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`
+                });
+            }
+            const staffList = Array.isArray(appSettings.staffUsers) ? appSettings.staffUsers : [];
+            const pwHash = hashStaffPassword(pwInput);
+            const staff = staffList.find((u) => u.passwordHash === pwHash && (!username || u.username === String(username).trim()));
+            if (staff) {
+                const token = makeSessionToken(staff.passwordHash, staff.role || 'confirm_only', staff._id);
+                return sendJson(res, 200, { ok: true, role: staff.role || 'confirm_only', name: staff.username }, {
                     'Set-Cookie': `bz_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`
                 });
             }
@@ -823,9 +886,17 @@ const server = http.createServer(async (req, res) => {
         }
 
         // 🔒 حماية كل مسارات الإدارة والبيانات إذا تم تعيين كلمة سر
+        let sessionUser = { role: 'admin', name: 'الأدمن' };
         if (pathname.startsWith('/api/') || pathname === '/send-delivery-updates' || pathname === '/reply-old-messenger') {
-            if (!isAuthenticated(req)) {
+            sessionUser = getSessionUser(req);
+            if (!sessionUser) {
                 return sendJson(res, 401, { error: 'مطلوب تسجيل الدخول' });
+            }
+            if (sessionUser.role === 'confirm_only') {
+                const staffRestricted = ['/api/expenses', '/api/capital', '/api/dhd-settlements', '/api/ad-campaigns', '/api/meta-ads', '/api/settings', '/api/staff', '/api/backup.json', '/api/google-sheets', '/api/agents/accounting'];
+                if (staffRestricted.some((p) => pathname.startsWith(p))) {
+                    return sendJson(res, 403, { error: 'هذا القسم مخصص للأدمن فقط' });
+                }
             }
         }
 
@@ -868,7 +939,7 @@ const server = http.createServer(async (req, res) => {
 
         // ===== REST API =====
         if (pathname === '/api/dashboard' && req.method === 'GET') {
-            return sendJson(res, 200, await buildDashboardPayload());
+            return sendJson(res, 200, await buildDashboardPayload(sessionUser));
         }
 
         if (pathname === '/api/dhd/meta' && req.method === 'GET') {
@@ -1068,6 +1139,7 @@ const server = http.createServer(async (req, res) => {
                 await logActivity('الفريق', `تعديل طلبية ${order.shopifyOrderName || order.reference}`, events.join(' • '));
             }
             await db.upsert('shopify_orders', order);
+            googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
             return sendJson(res, 200, { ok: true, order, message: '✅ تم حفظ تعديلات الطلبية' });
         }
 
@@ -1384,6 +1456,8 @@ const server = http.createServer(async (req, res) => {
             if (b.partner1Share !== undefined) patch.partner1Share = Math.min(100, Math.max(0, Number(b.partner1Share) || 50));
             if (b.partner2Name !== undefined) patch.partner2Name = String(b.partner2Name).trim() || 'الشريك 2';
             if (b.partner2Share !== undefined) patch.partner2Share = Math.min(100, Math.max(0, Number(b.partner2Share) || 50));
+            if (b.googleSheetWebhookUrl !== undefined) patch.googleSheetWebhookUrl = String(b.googleSheetWebhookUrl || '').trim();
+            if (b.googleSheetAutoSync !== undefined) patch.googleSheetAutoSync = Boolean(b.googleSheetAutoSync);
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
             }
@@ -1418,6 +1492,81 @@ const server = http.createServer(async (req, res) => {
             }
             await logActivity('الفريق', `إرسال رسالة واتساب إلى ${b.phone}`, text.slice(0, 50));
             return sendJson(res, 200, { ok: true, jid });
+        }
+
+        // 📊 مزامنة Google Sheets المتطورة
+        if (pathname === '/api/google-sheets/sync' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            if (b.webhookUrl) {
+                appSettings = await db.saveSettings({
+                    googleSheetWebhookUrl: String(b.webhookUrl).trim(),
+                    googleSheetAutoSync: b.autoSync !== undefined ? Boolean(b.autoSync) : Boolean(appSettings.googleSheetAutoSync)
+                });
+            }
+            const [shopifyOrders, inventory, expenses, capitalLogs, dhdSettlements, adCampaigns] = await Promise.all([
+                db.list('shopify_orders'), db.list('inventory'), db.list('expenses'),
+                db.list('capital_logs'), db.list('dhd_settlements'), db.list('ad_campaigns')
+            ]);
+            const summary = computeFinancialSummary({
+                dhdOrders: cachedOrders, shopifyOrders, inventory, expenses, capitalLogs, dhdSettlements, adCampaigns,
+                settings: appSettings, lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
+            });
+            const dhdOrders = cachedOrders.map((o) => ({ ...o, norm: dhd.normalizeDhdStatus(o) }));
+            const result = await googleSheets.syncAllToGoogleSheet({
+                shopifyOrders, dhdOrders, inventory, summary, settings: appSettings
+            });
+            await logActivity('الإدارة', 'مزامنة Google Sheet', `${result.ordersSynced} طلبية • ${result.inventorySynced} منتج`);
+            return sendJson(res, 200, result);
+        }
+
+        // 💾 تحميل نسخة احتياطية كاملة للمتجر (Backup JSON)
+        if (pathname === '/api/backup.json' && req.method === 'GET') {
+            const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs] = await Promise.all([
+                db.list('shopify_orders'), db.list('inventory'), db.list('stock_movements'),
+                db.list('expenses'), db.list('capital_logs'), db.list('dhd_settlements'),
+                db.list('ad_campaigns'), db.list('blacklist'), db.list('activity_logs')
+            ]);
+            const backup = {
+                exportedAt: new Date().toISOString(),
+                store: getStoreName(),
+                shopifyOrders, inventory, stockMovements, expenses, capitalLogs,
+                dhdSettlements, adCampaigns, blacklist, activityLogs
+            };
+            res.writeHead(200, {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Content-Disposition': `attachment; filename="bz-store-backup-${new Date().toISOString().slice(0, 10)}.json"`
+            });
+            return res.end(JSON.stringify(backup, null, 2));
+        }
+
+        // 👥 إدارة حسابات الموظفين بصلاحيات محددة
+        if (pathname === '/api/staff' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const username = String(b.username || '').trim();
+            const pw = String(b.password || '').trim();
+            const role = b.role === 'admin' ? 'admin' : 'confirm_only';
+            if (!username || !pw) return sendJson(res, 400, { error: 'اسم الموظف وكلمة السر مطلوبان' });
+            const current = Array.isArray(appSettings.staffUsers) ? appSettings.staffUsers : [];
+            const newUser = {
+                _id: db.genId('stf'),
+                username,
+                passwordHash: hashStaffPassword(pw),
+                role,
+                createdAt: new Date().toISOString()
+            };
+            appSettings = await db.saveSettings({ staffUsers: [...current, newUser] });
+            await logActivity('الإدارة', 'إضافة حساب موظف', `${username} (${role === 'admin' ? 'أدمن' : 'تأكيد فقط'})`);
+            return sendJson(res, 200, { ok: true, user: { _id: newUser._id, username, role } });
+        }
+        const staffDelMatch = pathname.match(/^\/api\/staff\/([^/]+)$/);
+        if (staffDelMatch && req.method === 'DELETE') {
+            const id = decodeURIComponent(staffDelMatch[1]);
+            const nextList = (appSettings.staffUsers || []).filter((u) => u._id !== id);
+            appSettings = await db.saveSettings({ staffUsers: nextList });
+            await logActivity('الإدارة', 'حذف حساب موظف', id);
+            return sendJson(res, 200, { ok: true });
         }
 
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });

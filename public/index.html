@@ -655,12 +655,52 @@
                 </div>
                 <input id="setAutoFollowUp" type="checkbox">
               </label>
+              <div class="field full" style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+                <label>📊 ربط Google Sheets المتطور (4 أوراق تلقائية + تحديث فوري)</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <input id="setGoogleSheetUrl" class="input" placeholder="https://script.google.com/macros/s/.../exec" dir="ltr" style="flex:1;min-width:240px">
+                  <button type="button" class="btn btn-info" onclick="syncGoogleSheetNow(this)">🔄 مزامنة الشيت الآن</button>
+                  <button type="button" class="btn" onclick="copyAppsScriptCode()">📋 نسخ كود Apps Script</button>
+                </div>
+                <div class="text-muted" style="font-size:12px;margin-top:6px">
+                  ينشئ تلقائياً 4 أوراق منظمة: <b>🛒 طلبيات التأكيد</b> • <b>🚚 تتبع DHD</b> • <b>🏪 المخزون</b> • <b>💰 الملخص المالي</b> (في شيتك: Extensions ← Apps Script ← الصق الكود ← Deploy ← Web App).
+                </div>
+              </div>
+              <label class="toggle-row">
+                <div>
+                  <b>مزامنة تلقائية فورية مع Google Sheet عند كل طلبية أو تعديل</b>
+                  <div class="text-muted" style="font-size:12px">كل طلبية جديدة أو تأكيد أو تتبع ينزل لحظياً في الشيت</div>
+                </div>
+                <input id="setGoogleSheetAutoSync" type="checkbox">
+              </label>
             </div>
 
-            <div style="display:flex;gap:10px;justify-content:flex-end">
+            <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+              <a class="btn btn-info" href="/api/backup.json">💾 تحميل نسخة احتياطية كاملة (Backup)</a>
               <button type="submit" class="btn btn-primary">💾 حفظ الإعدادات</button>
             </div>
           </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>👥 حسابات الموظفين بصلاحيات محددة</h3>
+          </div>
+          <form id="staffForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+            <input id="staffUsername" class="input" placeholder="اسم الموظف (مثال: سارة - تأكيد)" required style="flex:1;min-width:160px">
+            <input id="staffPassword" type="password" class="input" placeholder="كلمة السر الخاصة بالموظف" required style="flex:1;min-width:150px">
+            <select id="staffRole" class="input" style="min-width:170px">
+              <option value="confirm_only">موظف تأكيد فقط (بدون أرباح/إعدادات)</option>
+              <option value="admin">أدمن كامل الصلاحيات</option>
+            </select>
+            <button type="submit" class="btn btn-primary">+ إضافة موظف</button>
+          </form>
+          <div class="table-wrap">
+            <table style="min-width:440px">
+              <thead><tr><th>الموظف</th><th>الصلاحية</th><th>تاريخ الإضافة</th><th></th></tr></thead>
+              <tbody id="staffUsersBody"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="panel">

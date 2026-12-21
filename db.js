@@ -171,6 +171,9 @@ async function getSettings(defaults = {}) {
         partner1Share: 50,
         partner2Name: 'الشريك 2',
         partner2Share: 50,
+        googleSheetWebhookUrl: '',
+        googleSheetAutoSync: false,
+        staffUsers: [],
         ...defaults,
         ...(doc || {})
     };

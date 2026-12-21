@@ -87,6 +87,23 @@ async function sendLiveNotification(title, body, url = '/#orders', soundKind = '
 async function toggleAlertsAndTest() {
   alertsEnabled = !alertsEnabled;
   localStorage.setItem('bz_alerts_enabled', alertsEnabled ? '1' : '0');
+  document.getElementById('staffForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/staff', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: document.getElementById('staffUsername').value.trim(),
+          password: document.getElementById('staffPassword').value.trim(),
+          role: document.getElementById('staffRole').value
+        })
+      });
+      document.getElementById('staffForm').reset();
+      toast('✅ تم إضافة حساب الموظف');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
   updateAlertBtnUI();
   if (alertsEnabled) {
     getAudioCtx();
@@ -792,6 +809,24 @@ function renderSettingsAndBlacklist() {
   document.getElementById('setPartner2Share').value = st.partner2Share ?? 50;
   document.getElementById('setMetaAccountId').value = st.metaAdAccountId || '';
   document.getElementById('setMetaRate').value = st.metaCurrencyRate ?? 245;
+  if (document.getElementById('setGoogleSheetUrl')) {
+    document.getElementById('setGoogleSheetUrl').value = st.googleSheetWebhookUrl || '';
+    document.getElementById('setGoogleSheetAutoSync').checked = Boolean(st.googleSheetAutoSync);
+  }
+  state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
+
+  const staffBody = document.getElementById('staffUsersBody');
+  if (staffBody) {
+    const sList = st.staffUsers || [];
+    staffBody.innerHTML = sList.length === 0
+      ? '<tr><td colspan="4" class="empty">لا يوجد موظفون مضافون بعد.</td></tr>'
+      : sList.map((u) => `<tr>
+        <td><b>${esc(u.username)}</b></td>
+        <td><span class="badge ${u.role === 'admin' ? 'badge-green' : 'badge-blue'}">${u.role === 'admin' ? 'أدمن كامل' : 'تأكيد الطلبيات فقط'}</span></td>
+        <td class="text-muted">${fmtDate(u.createdAt)}</td>
+        <td><button class="btn btn-sm btn-danger" onclick="deleteStaffUser('${esc(u._id)}')">حذف</button></td>
+      </tr>`).join('');
+  }
 
   const capPartnerSel = document.getElementById('capPartner');
   if (capPartnerSel) {
@@ -811,8 +846,21 @@ function renderSettingsAndBlacklist() {
     </tr>`).join('');
 }
 
+function applyRolePermissions() {
+  const isStaffOnly = state.dashboard?.userRole === 'confirm_only';
+  ['inventory', 'finance', 'settings'].forEach((v) => {
+    document.querySelectorAll(`[data-view="${v}"]`).forEach((btn) => {
+      btn.style.display = isStaffOnly ? 'none' : '';
+    });
+  });
+  if (isStaffOnly && ['inventory', 'finance', 'settings'].includes(window.location.hash.replace('#', ''))) {
+    switchView('orders');
+  }
+}
+
 function renderAll() {
   if (!state.dashboard) return;
+  applyRolePermissions();
   renderStatus();
   renderOverview();
   renderOrders();
@@ -1006,6 +1054,42 @@ function fillWaTemplate(kind) {
     address: `مرحباً ${o.customerName} 👋\nبخصوص طلبيتك رقم *${num}* (${o.wilaya} - ${o.commune})، يرجى تأكيد العنوان الدقيق لتسريع التوصيل مع الموزع! 💚`
   };
   document.getElementById('waChatMsg').value = templates[kind] || '';
+}
+
+async function syncGoogleSheetNow(btn) {
+  const webhookUrl = document.getElementById('setGoogleSheetUrl')?.value.trim();
+  const autoSync = Boolean(document.getElementById('setGoogleSheetAutoSync')?.checked);
+  if (!webhookUrl) return toast('⚠️ أدخل رابط Google Apps Script Web App أولاً', true);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/google-sheets/sync', {
+      method: 'POST',
+      body: JSON.stringify({ webhookUrl, autoSync })
+    });
+    toast(`✅ تمت مزامنة ${res.ordersSynced || 0} طلبية و${res.inventorySynced || 0} منتج مع Google Sheet!`);
+    await loadDashboard();
+  } catch (e) {
+    toast(`❌ تعذرت المزامنة: ${e.message}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function copyAppsScriptCode() {
+  const code = state.appsScriptTemplate || state.dashboard?.settings?.googleAppsScriptTemplate || '';
+  if (!code) return toast('⚠️ انتظر تحميل الإعدادات', true);
+  navigator.clipboard?.writeText(code)
+    .then(() => toast('✅ تم نسخ كود Google Apps Script المتطور! الصقه في Google Sheet -> Extensions -> Apps Script'))
+    .catch(() => toast('❌ تعذر النسخ التلقائي', true));
+}
+
+async function deleteStaffUser(id) {
+  if (!confirm('حذف حساب هذا الموظف؟')) return;
+  try {
+    await api(`/api/staff/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم حذف الموظف');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
 }
 
 function openOrderHistoryModal(id) {
@@ -1500,7 +1584,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       partner1Name: document.getElementById('setPartner1Name').value.trim() || 'الشريك 1',
       partner1Share: Number(document.getElementById('setPartner1Share').value) || 50,
       partner2Name: document.getElementById('setPartner2Name').value.trim() || 'الشريك 2',
-      partner2Share: Number(document.getElementById('setPartner2Share').value) || 50
+      partner2Share: Number(document.getElementById('setPartner2Share').value) || 50,
+      googleSheetWebhookUrl: document.getElementById('setGoogleSheetUrl')?.value.trim() || '',
+      googleSheetAutoSync: Boolean(document.getElementById('setGoogleSheetAutoSync')?.checked)
     };
     const pin = document.getElementById('setPin').value.trim();
     if (pin) body.dashboardPin = pin;
@@ -1513,6 +1599,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('setPin').value = '';
       document.getElementById('setMetaAdsToken').value = '';
       toast('✅ تم حفظ الإعدادات');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('staffForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/staff', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: document.getElementById('staffUsername').value.trim(),
+          password: document.getElementById('staffPassword').value.trim(),
+          role: document.getElementById('staffRole').value
+        })
+      });
+      document.getElementById('staffForm').reset();
+      toast('✅ تم إضافة حساب الموظف');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });
