@@ -51,6 +51,7 @@
         <button class="nav-btn" data-view="inventory"><span class="nav-icon">🏪</span> المخزون في المحل <span id="badgeLowStock" class="nav-badge" style="display:none;background:var(--danger);color:#fff">0</span></button>
         <button class="nav-btn" data-view="finance"><span class="nav-icon">💰</span> الحساب المالي</button>
         <button class="nav-btn" data-view="partners"><span class="nav-icon">🤝</span> شراكة عمل (تيليجرام)</button>
+        <button class="nav-btn" data-view="research"><span class="nav-icon">🔎</span> Product Research</button>
         <button class="nav-btn" data-view="agents"><span class="nav-icon">🤖</span> الموظفين الذكيين</button>
         <button class="nav-btn" data-view="settings"><span class="nav-icon">⚙️</span> الربط والإعدادات</button>
       </nav>
@@ -604,6 +605,87 @@
                 </tr>
               </thead>
               <tbody id="partnerLedgerBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 5.6 البحث عن المنتجات (Product Research) ===== -->
+      <section id="view-research" class="view">
+        <div class="topbar">
+          <div>
+            <h2>🔎 Product Research — البحث عن المنتجات في الجزائر</h2>
+            <p>ارفع صورة المنتج أو اكتب اسمه: تحليل بالذكاء الاصطناعي + بحث في Meta Ad Library وفيسبوك وإنستغرام في الجزائر</p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>🖼️ ابحث باسم المنتج أو بصورته</h3>
+          </div>
+          <form id="productResearchForm">
+            <div class="form-grid">
+              <div class="field">
+                <label>اسم المنتج أو وصفه (بالعربية أو الفرنسية)</label>
+                <input id="prQueryInput" class="input" placeholder="مثال: خزانة أحذية / Porte-chaussure / خلاط محمول...">
+              </div>
+              <div class="field">
+                <label>المنصة المستهدفة في الجزائر (DZ)</label>
+                <select id="prPlatformSelect" class="input">
+                  <option value="all">الكل (Ad Library + Facebook + Instagram)</option>
+                  <option value="facebook">Facebook فقط</option>
+                  <option value="instagram">Instagram فقط</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label>أو ارفع صورة للمنتج (اختياري — يتعرف عليه الذكاء الاصطناعي تلقائياً)</label>
+                <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                  <input id="prImageInput" type="file" accept="image/*" class="input" style="max-width:340px" onchange="previewPrImage(this)">
+                  <img id="prImagePreview" src="" alt="" style="display:none;width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--border)">
+                  <button type="button" id="prClearImgBtn" class="btn btn-sm" style="display:none" onclick="clearPrImage()">✕ مسح الصورة</button>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+              <button id="prSearchBtn" type="submit" class="btn btn-primary">🔎 تحليل وبحث في Ad Library و IG و FB (الجزائر)</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="prResultsBox" style="display:none">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>🤖 تحليل المنتج للسوق الجزائري</h3>
+              <button type="button" class="btn btn-sm btn-primary" onclick="saveCurrentPrResult()">⭐ حفظ في قائمة المنتجات الرابحة</button>
+            </div>
+            <div id="prAnalysisContent"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>🚀 روابط البحث المباشر في الجزائر (Meta Ad Library • Facebook • Instagram)</h3>
+            </div>
+            <div id="prLinksGrid" class="table-wrap"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>📣 إعلانات نشطة من Meta Ad Library (الجزائر DZ)</h3>
+            </div>
+            <div id="prAdLibraryBox"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>⭐ المنتجات المحفوظة للدراسة والتجربة (<span id="prSavedCount">0</span>)</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>المنتج</th><th>الفئة</th><th>سعر البيع المقترح</th><th>التكلفة المقدرة</th><th>روابط سريعة</th><th>حفظ بواسطة</th><th></th></tr>
+              </thead>
+              <tbody id="prSavedBody"></tbody>
             </table>
           </div>
         </div>

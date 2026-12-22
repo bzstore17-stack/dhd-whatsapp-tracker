@@ -18,6 +18,7 @@ const COLLECTIONS = [
     'blacklist',
     'activity_logs',
     'partner_ledger',
+    'product_research',
     'settings'
 ];
 

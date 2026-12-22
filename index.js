@@ -12,6 +12,7 @@ const dhd = require('./dhd');
 const metaAds = require('./metaAds');
 const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
+const productResearch = require('./productResearch');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
@@ -636,7 +637,7 @@ _(وإذا حاب تلغيها أرسل كلمة *إلغاء*)_`;
 
 async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
     const isStaffOnly = sessionUser && sessionUser.role === 'confirm_only';
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -646,7 +647,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         db.list('ad_campaigns'),
         db.list('blacklist'),
         db.list('activity_logs'),
-        db.list('partner_ledger')
+        db.list('partner_ledger'),
+        db.list('product_research')
     ]);
 
     const summary = computeFinancialSummary({
@@ -742,7 +744,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         blacklist,
         activityLogs: isStaffOnly ? [] : sortedActivity,
         partnerLedger: isStaffOnly ? [] : sortedPartnerLedger,
-        partnerLedgerSummary: isStaffOnly ? null : partnerLedgerSummary
+        partnerLedgerSummary: isStaffOnly ? null : partnerLedgerSummary,
+        productResearch: isStaffOnly ? [] : productResearchList.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
     };
 }
 
@@ -1803,6 +1806,52 @@ const server = http.createServer(async (req, res) => {
             const nextList = (appSettings.staffUsers || []).filter((u) => u._id !== id);
             appSettings = await db.saveSettings({ staffUsers: nextList });
             await logActivity('الإدارة', 'حذف حساب موظف', id);
+            return sendJson(res, 200, { ok: true });
+        }
+
+        // 🔎 البحث عن المنتجات (Product Research — Ad Library + Instagram + Facebook DZ)
+        if (pathname === '/api/product-research/search' && req.method === 'POST') {
+            const raw = await readRawBody(req, 5 * 1024 * 1024);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const query = String(b.query || '').trim();
+            const imageBase64 = String(b.imageBase64 || '');
+            const imageMime = String(b.imageMime || 'image/jpeg');
+            const platform = ['all', 'facebook', 'instagram'].includes(b.platform) ? b.platform : 'all';
+            if (!query && !imageBase64) {
+                return sendJson(res, 400, { error: 'يرجى كتابة اسم المنتج أو رفع صورة له' });
+            }
+            const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+            const analysis = await productResearch.analyzeProductForResearch({ query, imageBase64, imageMime, geminiKey });
+            const links = productResearch.buildSearchLinks(analysis.keywords || [], platform);
+            const metaToken = metaAds.getMetaAdsToken(appSettings, config) || process.env.META_PAGE_TOKEN || config.meta_page_token;
+            const adLibrary = await productResearch.queryMetaAdLibrary({ keywords: analysis.keywords || [], token: metaToken, platform });
+            return sendJson(res, 200, { ok: true, analysis, links, adLibrary });
+        }
+
+        if (pathname === '/api/product-research/save' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const doc = {
+                _id: db.genId('prd_res'),
+                nameAr: String(b.nameAr || 'منتج').trim(),
+                nameFr: String(b.nameFr || '').trim(),
+                category: String(b.category || 'عام').trim(),
+                recommendedPriceDzd: Number(b.recommendedPriceDzd) || 0,
+                estimatedCostDzd: Number(b.estimatedCostDzd) || 0,
+                keywords: Array.isArray(b.keywords) ? b.keywords : [],
+                note: String(b.note || '').trim(),
+                savedBy: actor,
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('product_research', doc);
+            await logActivity(actor, 'حفظ منتج في Product Research', doc.nameAr);
+            return sendJson(res, 200, { ok: true, item: doc });
+        }
+
+        const prDelMatch = pathname.match(/^\/api\/product-research\/([^/]+)$/);
+        if (prDelMatch && req.method === 'DELETE') {
+            await db.remove('product_research', decodeURIComponent(prDelMatch[1]));
             return sendJson(res, 200, { ok: true });
         }
 

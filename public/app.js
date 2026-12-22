@@ -100,6 +100,93 @@ async function sendLiveNotification(title, body, url = '/#orders', soundKind = '
 async function toggleAlertsAndTest() {
   alertsEnabled = !alertsEnabled;
   localStorage.setItem('bz_alerts_enabled', alertsEnabled ? '1' : '0');
+  document.getElementById('productResearchForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const query = document.getElementById('prQueryInput').value.trim();
+    const platform = document.getElementById('prPlatformSelect').value;
+    if (!query && !prImageData.base64) {
+      return toast('⚠️ اكتب اسم المنتج أو ارفع صورة له', true);
+    }
+    const btn = document.getElementById('prSearchBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ جاري التحليل والبحث في الجزائر...'; }
+    try {
+      const res = await api('/api/product-research/search', {
+        method: 'POST',
+        body: JSON.stringify({ query, imageBase64: prImageData.base64, imageMime: prImageData.mime, platform })
+      });
+      lastPrResult = res;
+      document.getElementById('prResultsBox').style.display = 'block';
+
+      const a = res.analysis || {};
+      const margin = (Number(a.recommendedPriceDzd) || 0) - (Number(a.estimatedCostDzd) || 0);
+      document.getElementById('prAnalysisContent').innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi-card" style="--kpi-color:#38bdf8">
+            <div class="kpi-label"><span>المنتج المكتشف</span><span>📦</span></div>
+            <div class="kpi-value" style="font-size:18px">${esc(a.productNameAr || '-')}</div>
+            <div class="kpi-sub">${esc(a.productNameFr || '')} • ${esc(a.category || '')}</div>
+          </div>
+          <div class="kpi-card" style="--kpi-color:#22c55e">
+            <div class="kpi-label"><span>سعر البيع المقترح (COD)</span><span>💰</span></div>
+            <div class="kpi-value text-green">${fmtMoney(a.recommendedPriceDzd)}</div>
+            <div class="kpi-sub">تكلفة تقديرية: ${fmtMoney(a.estimatedCostDzd)} • هامش: ${fmtMoney(margin)}</div>
+          </div>
+          <div class="kpi-card" style="--kpi-color:#f59e0b">
+            <div class="kpi-label"><span>تحليل السوق الجزائري</span><span>🇩🇿</span></div>
+            <div class="kpi-sub" style="font-size:13px;color:var(--text);line-height:1.5">${esc(a.saturationNote || '')}</div>
+          </div>
+        </div>
+        <div style="margin-top:10px">
+          <b>🎯 زوايا إعلانية مقترحة (Hooks بالدارجة):</b>
+          <ul style="margin:6px 0 0;padding-right:20px;line-height:1.8">${(a.adAngles || []).map((ang) => `<li>${esc(ang)}</li>`).join('')}</ul>
+        </div>
+      `;
+
+      const links = res.links || [];
+      document.getElementById('prLinksGrid').innerHTML = `
+        <table>
+          <thead><tr><th>كلمة البحث</th><th>Meta Ad Library (الكل DZ)</th><th>Facebook Ads DZ</th><th>Instagram Ads DZ</th><th>منشورات Facebook</th><th>هاشتاغ Instagram</th><th>TikTok DZ</th></tr></thead>
+          <tbody>
+            ${links.map((l) => `<tr>
+              <td><b>${esc(l.keyword)}</b></td>
+              <td><a href="${esc(l.adLibraryAll)}" target="_blank" class="btn btn-sm btn-primary">📣 Ad Library</a></td>
+              <td><a href="${esc(l.adLibraryFb)}" target="_blank" class="btn btn-sm btn-info">📘 FB Ads</a></td>
+              <td><a href="${esc(l.adLibraryIg)}" target="_blank" class="btn btn-sm btn-warn">📸 IG Ads</a></td>
+              <td><a href="${esc(l.facebookSearch)}" target="_blank" class="btn btn-sm">🔍 فيسبوك</a></td>
+              <td><a href="${esc(l.instagramTag)}" target="_blank" class="btn btn-sm">#️⃣ إنستغرام</a></td>
+              <td><a href="${esc(l.tiktokSearch)}" target="_blank" class="btn btn-sm">🎵 تيك توك</a></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+
+      const lib = res.adLibrary || {};
+      const libBox = document.getElementById('prAdLibraryBox');
+      if (lib.available && Array.isArray(lib.ads) && lib.ads.length > 0) {
+        libBox.innerHTML = `<div class="grid-2">${lib.ads.map((ad) => `
+          <div class="panel" style="margin:0;background:rgba(15,23,42,0.55)">
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px">
+              <b>${esc(ad.pageName)}</b>
+              <span class="badge badge-blue">${esc((ad.platforms || []).join(' + ') || 'Meta')}</span>
+            </div>
+            <div class="text-muted" style="font-size:12px;margin-bottom:8px">بدأ: ${esc(String(ad.startedAt || '').slice(0, 10))}</div>
+            <div style="font-size:13px;line-height:1.6;margin-bottom:10px">${esc((ad.body || ad.title || '').slice(0, 240))}</div>
+            ${ad.snapshotUrl ? `<a href="${esc(ad.snapshotUrl)}" target="_blank" class="btn btn-sm btn-info">👁️ معاينة الإعلان الأصلي</a>` : ''}
+          </div>
+        `).join('')}</div>`;
+      } else if (lib.available) {
+        libBox.innerHTML = '<div class="empty">لم يُعثر على إعلانات مطابقة عبر API بهذه الكلمة — جرب روابط الكلمات البديلة بالأعلى.</div>';
+      } else {
+        libBox.innerHTML = `<div class="empty">${esc(lib.reason || 'استخدم روابط Ad Library المباشرة بالأعلى لعرض كل الإعلانات النشطة في الجزائر.')}</div>`;
+      }
+      toast('✅ تم التحليل وتجهيز روابط البحث في الجزائر!');
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔎 تحليل وبحث في Ad Library و IG و FB (الجزائر)'; }
+    }
+  });
+
   document.getElementById('partnerLedgerForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -980,12 +1067,12 @@ function renderSettingsAndBlacklist() {
 
 function applyRolePermissions() {
   const isStaffOnly = state.dashboard?.userRole === 'confirm_only';
-  ['inventory', 'finance', 'partners', 'settings'].forEach((v) => {
+  ['inventory', 'finance', 'partners', 'research', 'settings'].forEach((v) => {
     document.querySelectorAll(`[data-view="${v}"]`).forEach((btn) => {
       btn.style.display = isStaffOnly ? 'none' : '';
     });
   });
-  if (isStaffOnly && ['inventory', 'finance', 'partners', 'settings'].includes(window.location.hash.replace('#', ''))) {
+  if (isStaffOnly && ['inventory', 'finance', 'partners', 'research', 'settings'].includes(window.location.hash.replace('#', ''))) {
     switchView('orders');
   }
 }
@@ -1070,6 +1157,7 @@ function renderAll() {
   renderInventory();
   renderFinance();
   renderPartnerLedger();
+  renderProductResearchSaved();
   renderSettingsAndBlacklist();
 }
 
@@ -1258,6 +1346,101 @@ function fillWaTemplate(kind) {
     address: `مرحباً ${o.customerName} 👋\nبخصوص طلبيتك رقم *${num}* (${o.wilaya} - ${o.commune})، يرجى تأكيد العنوان الدقيق لتسريع التوصيل مع الموزع! 💚`
   };
   document.getElementById('waChatMsg').value = templates[kind] || '';
+}
+
+let prImageData = { base64: '', mime: 'image/jpeg' };
+let lastPrResult = null;
+
+function previewPrImage(input) {
+  const file = input.files?.[0];
+  if (!file) return clearPrImage();
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 900;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      prImageData = { base64: dataUrl, mime: 'image/jpeg' };
+      const prev = document.getElementById('prImagePreview');
+      const clr = document.getElementById('prClearImgBtn');
+      if (prev) { prev.src = dataUrl; prev.style.display = 'inline-block'; }
+      if (clr) clr.style.display = 'inline-block';
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearPrImage() {
+  prImageData = { base64: '', mime: 'image/jpeg' };
+  const inp = document.getElementById('prImageInput');
+  const prev = document.getElementById('prImagePreview');
+  const clr = document.getElementById('prClearImgBtn');
+  if (inp) inp.value = '';
+  if (prev) { prev.src = ''; prev.style.display = 'none'; }
+  if (clr) clr.style.display = 'none';
+}
+
+function renderProductResearchSaved() {
+  const list = state.dashboard?.productResearch || [];
+  const cnt = document.getElementById('prSavedCount');
+  const tbody = document.getElementById('prSavedBody');
+  if (cnt) cnt.textContent = list.length;
+  if (!tbody) return;
+  tbody.innerHTML = list.length === 0
+    ? '<tr><td colspan="7" class="empty">لا توجد منتجات محفوظة بعد — ابحث عن أي منتج واضغط "حفظ في قائمة المنتجات الرابحة".</td></tr>'
+    : list.map((p) => {
+      const kw = encodeURIComponent((p.keywords && p.keywords[0]) || p.nameFr || p.nameAr || '');
+      const adLibUrl = `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=DZ&q=${kw}`;
+      return `<tr>
+        <td><b>${esc(p.nameAr)}</b>${p.nameFr ? `<div class="text-muted" style="font-size:12px">${esc(p.nameFr)}</div>` : ''}</td>
+        <td><span class="badge badge-blue">${esc(p.category || 'عام')}</span></td>
+        <td class="text-green"><b>${fmtMoney(p.recommendedPriceDzd)}</b></td>
+        <td class="text-warn">${fmtMoney(p.estimatedCostDzd)}</td>
+        <td><a href="${adLibUrl}" target="_blank" class="btn btn-sm btn-info">🔎 Ad Library DZ</a></td>
+        <td class="text-muted">${esc(p.savedBy || '-')}</td>
+        <td><button class="btn btn-sm btn-danger" onclick="deletePrSaved('${esc(p._id)}')">🗑️</button></td>
+      </tr>`;
+    }).join('');
+}
+
+async function saveCurrentPrResult() {
+  if (!lastPrResult?.analysis) return;
+  const a = lastPrResult.analysis;
+  try {
+    await api('/api/product-research/save', {
+      method: 'POST',
+      body: JSON.stringify({
+        nameAr: a.productNameAr,
+        nameFr: a.productNameFr,
+        category: a.category,
+        recommendedPriceDzd: a.recommendedPriceDzd,
+        estimatedCostDzd: a.estimatedCostDzd,
+        keywords: a.keywords,
+        note: a.saturationNote
+      })
+    });
+    toast('⭐ تم حفظ المنتج في قائمة المنتجات الرابحة');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deletePrSaved(id) {
+  try {
+    await api(`/api/product-research/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم الحذف');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function confirmPartnerLedger(id) {
@@ -1852,6 +2035,93 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast('✅ تم حفظ الإعدادات');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('productResearchForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const query = document.getElementById('prQueryInput').value.trim();
+    const platform = document.getElementById('prPlatformSelect').value;
+    if (!query && !prImageData.base64) {
+      return toast('⚠️ اكتب اسم المنتج أو ارفع صورة له', true);
+    }
+    const btn = document.getElementById('prSearchBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ جاري التحليل والبحث في الجزائر...'; }
+    try {
+      const res = await api('/api/product-research/search', {
+        method: 'POST',
+        body: JSON.stringify({ query, imageBase64: prImageData.base64, imageMime: prImageData.mime, platform })
+      });
+      lastPrResult = res;
+      document.getElementById('prResultsBox').style.display = 'block';
+
+      const a = res.analysis || {};
+      const margin = (Number(a.recommendedPriceDzd) || 0) - (Number(a.estimatedCostDzd) || 0);
+      document.getElementById('prAnalysisContent').innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi-card" style="--kpi-color:#38bdf8">
+            <div class="kpi-label"><span>المنتج المكتشف</span><span>📦</span></div>
+            <div class="kpi-value" style="font-size:18px">${esc(a.productNameAr || '-')}</div>
+            <div class="kpi-sub">${esc(a.productNameFr || '')} • ${esc(a.category || '')}</div>
+          </div>
+          <div class="kpi-card" style="--kpi-color:#22c55e">
+            <div class="kpi-label"><span>سعر البيع المقترح (COD)</span><span>💰</span></div>
+            <div class="kpi-value text-green">${fmtMoney(a.recommendedPriceDzd)}</div>
+            <div class="kpi-sub">تكلفة تقديرية: ${fmtMoney(a.estimatedCostDzd)} • هامش: ${fmtMoney(margin)}</div>
+          </div>
+          <div class="kpi-card" style="--kpi-color:#f59e0b">
+            <div class="kpi-label"><span>تحليل السوق الجزائري</span><span>🇩🇿</span></div>
+            <div class="kpi-sub" style="font-size:13px;color:var(--text);line-height:1.5">${esc(a.saturationNote || '')}</div>
+          </div>
+        </div>
+        <div style="margin-top:10px">
+          <b>🎯 زوايا إعلانية مقترحة (Hooks بالدارجة):</b>
+          <ul style="margin:6px 0 0;padding-right:20px;line-height:1.8">${(a.adAngles || []).map((ang) => `<li>${esc(ang)}</li>`).join('')}</ul>
+        </div>
+      `;
+
+      const links = res.links || [];
+      document.getElementById('prLinksGrid').innerHTML = `
+        <table>
+          <thead><tr><th>كلمة البحث</th><th>Meta Ad Library (الكل DZ)</th><th>Facebook Ads DZ</th><th>Instagram Ads DZ</th><th>منشورات Facebook</th><th>هاشتاغ Instagram</th><th>TikTok DZ</th></tr></thead>
+          <tbody>
+            ${links.map((l) => `<tr>
+              <td><b>${esc(l.keyword)}</b></td>
+              <td><a href="${esc(l.adLibraryAll)}" target="_blank" class="btn btn-sm btn-primary">📣 Ad Library</a></td>
+              <td><a href="${esc(l.adLibraryFb)}" target="_blank" class="btn btn-sm btn-info">📘 FB Ads</a></td>
+              <td><a href="${esc(l.adLibraryIg)}" target="_blank" class="btn btn-sm btn-warn">📸 IG Ads</a></td>
+              <td><a href="${esc(l.facebookSearch)}" target="_blank" class="btn btn-sm">🔍 فيسبوك</a></td>
+              <td><a href="${esc(l.instagramTag)}" target="_blank" class="btn btn-sm">#️⃣ إنستغرام</a></td>
+              <td><a href="${esc(l.tiktokSearch)}" target="_blank" class="btn btn-sm">🎵 تيك توك</a></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+
+      const lib = res.adLibrary || {};
+      const libBox = document.getElementById('prAdLibraryBox');
+      if (lib.available && Array.isArray(lib.ads) && lib.ads.length > 0) {
+        libBox.innerHTML = `<div class="grid-2">${lib.ads.map((ad) => `
+          <div class="panel" style="margin:0;background:rgba(15,23,42,0.55)">
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px">
+              <b>${esc(ad.pageName)}</b>
+              <span class="badge badge-blue">${esc((ad.platforms || []).join(' + ') || 'Meta')}</span>
+            </div>
+            <div class="text-muted" style="font-size:12px;margin-bottom:8px">بدأ: ${esc(String(ad.startedAt || '').slice(0, 10))}</div>
+            <div style="font-size:13px;line-height:1.6;margin-bottom:10px">${esc((ad.body || ad.title || '').slice(0, 240))}</div>
+            ${ad.snapshotUrl ? `<a href="${esc(ad.snapshotUrl)}" target="_blank" class="btn btn-sm btn-info">👁️ معاينة الإعلان الأصلي</a>` : ''}
+          </div>
+        `).join('')}</div>`;
+      } else if (lib.available) {
+        libBox.innerHTML = '<div class="empty">لم يُعثر على إعلانات مطابقة عبر API بهذه الكلمة — جرب روابط الكلمات البديلة بالأعلى.</div>';
+      } else {
+        libBox.innerHTML = `<div class="empty">${esc(lib.reason || 'استخدم روابط Ad Library المباشرة بالأعلى لعرض كل الإعلانات النشطة في الجزائر.')}</div>`;
+      }
+      toast('✅ تم التحليل وتجهيز روابط البحث في الجزائر!');
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔎 تحليل وبحث في Ad Library و IG و FB (الجزائر)'; }
+    }
   });
 
   document.getElementById('partnerLedgerForm')?.addEventListener('submit', async (e) => {
