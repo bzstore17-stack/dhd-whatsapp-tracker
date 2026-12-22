@@ -151,18 +151,24 @@
           </div>
         </div>
 
+        <div id="ordersSubTabs" class="chip-group" style="margin-bottom:16px">
+          <button type="button" class="chip active" data-orders-tab="pending" onclick="switchOrdersTab('pending')">⏳ تأكيد الطلبيات (<span id="tabPendingCount">0</span>)</button>
+          <button type="button" class="chip" data-orders-tab="confirmed" onclick="switchOrdersTab('confirmed')">✅ الطلبيات المؤكدة (<span id="tabConfirmedCount">0</span>)</button>
+          <button type="button" class="chip" data-orders-tab="tracking" onclick="switchOrdersTab('tracking')">🚚 تتبع الطلبيات (<span id="tabTrackingCount">0</span>)</button>
+        </div>
+
+        <div id="ordersSub-pending" class="orders-subpanel">
         <div class="panel">
           <div class="panel-header">
-            <h3>🛒 طلبيات Shopify ووارد التأكيد (<span id="shopifyCount">0</span>)</h3>
+            <h3>⏳ تأكيد الطلبيات الواردة (<span id="shopifyCount">0</span>)</h3>
             <input id="shSearch" type="search" class="input search-input" style="max-width:280px" placeholder="🔍 بحث بالرقم، الاسم، الهاتف، الولاية...">
           </div>
           <div id="shopifyFilterChips" class="chip-group">
-            <button class="chip active" data-sh-filter="all">الكل</button>
+            <button class="chip active" data-sh-filter="all">الكل (غير المؤكدة)</button>
             <button class="chip" data-sh-filter="pending_confirmation">بانتظار التأكيد</button>
             <button class="chip" data-sh-filter="draft_pending">📝 مسودات (Draft)</button>
             <button class="chip" data-sh-filter="no_answer">📵 لم يرد</button>
             <button class="chip" data-sh-filter="phone_off">🔇 الهاتف مغلق</button>
-            <button class="chip" data-sh-filter="sent_to_dhd">مؤكدة ومبعوثة لـ DHD</button>
             <button class="chip" data-sh-filter="dhd_error">خطأ في DHD</button>
             <button class="chip" data-sh-filter="cancelled">ملغاة</button>
           </div>
@@ -190,7 +196,35 @@
             </table>
           </div>
         </div>
+        </div>
 
+        <div id="ordersSub-confirmed" class="orders-subpanel" style="display:none">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>✅ طلبيات شوبيفاي المؤكدة (<span id="confirmedOrdersCount">0</span>)</h3>
+            <input id="confSearch" type="search" class="input search-input" style="max-width:280px" placeholder="🔍 بحث في المؤكدة بالاسم، الهاتف، التتبع...">
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>الرقم</th>
+                  <th>الزبون والهاتف</th>
+                  <th>الولاية / البلدية</th>
+                  <th>المنتجات</th>
+                  <th>المبلغ</th>
+                  <th>الحالة ومن أكدها</th>
+                  <th>رقم تتبع DHD</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="confirmedOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+        </div>
+
+        <div id="ordersSub-tracking" class="orders-subpanel" style="display:none">
         <div class="panel">
           <div class="panel-header">
             <h3>📍 تتبع الطلبيات بعد الإرسال (<span id="postTrackCount">0</span>)</h3>
@@ -252,6 +286,7 @@
               <tbody id="dhdOrdersBody"></tbody>
             </table>
           </div>
+        </div>
         </div>
       </section>
 

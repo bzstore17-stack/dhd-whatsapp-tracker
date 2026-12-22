@@ -1,8 +1,10 @@
 /* BZ STORE — Business Management Dashboard Controller */
 const state = {
   dashboard: null,
+  ordersTab: 'pending',
   shFilter: 'all',
   shSearch: '',
+  confSearch: '',
   ptFilter: 'all',
   dhdFilter: 'all',
   dhdSearch: '',
@@ -10,6 +12,17 @@ const state = {
   wilayas: [],
   agentHistory: { accounting: [], tracking: [] }
 };
+
+function switchOrdersTab(tab) {
+  state.ordersTab = tab;
+  document.querySelectorAll('#ordersSubTabs [data-orders-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.ordersTab === tab);
+  });
+  ['pending', 'confirmed', 'tracking'].forEach((t) => {
+    const el = document.getElementById(`ordersSub-${t}`);
+    if (el) el.style.display = t === tab ? 'block' : 'none';
+  });
+}
 
 // ===== PWA, Sound & Live Notifications =====
 let deferredInstallPrompt = null;
@@ -417,9 +430,18 @@ function renderOverview() {
 
 function renderOrders() {
   const shOrders = (state.dashboard.shopifyOrders || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  document.getElementById('shopifyCount').textContent = shOrders.length;
+  const isConfirmedOrder = (o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd';
+
+  const pendingOrdersAll = shOrders.filter((o) => !isConfirmedOrder(o));
+  const confirmedOrdersAll = shOrders.filter((o) => isConfirmedOrder(o));
+
+  document.getElementById('shopifyCount').textContent = pendingOrdersAll.length;
+  if (document.getElementById('tabPendingCount')) document.getElementById('tabPendingCount').textContent = pendingOrdersAll.length;
+  if (document.getElementById('tabConfirmedCount')) document.getElementById('tabConfirmedCount').textContent = confirmedOrdersAll.length;
+  if (document.getElementById('confirmedOrdersCount')) document.getElementById('confirmedOrdersCount').textContent = confirmedOrdersAll.length;
+
   const sq = (state.shSearch || '').toLowerCase().trim();
-  const shFiltered = shOrders.filter((o) => {
+  const shFiltered = pendingOrdersAll.filter((o) => {
     if (state.shFilter !== 'all' && o.confirmationStatus !== state.shFilter) return false;
     if (!sq) return true;
     return [o.shopifyOrderName, o.reference, o.customerName, o.phone, o.wilaya, o.commune, o.dhdTracking, o.deliverySchedule, o.customStatusNote]
@@ -505,6 +527,46 @@ function renderOrders() {
       </tr>`;
     }).join('');
 
+  // ===== الطلبيات المؤكدة (قسم مستقل تلقائياً) =====
+  const cq = (state.confSearch || '').toLowerCase().trim();
+  const confFiltered = confirmedOrdersAll.filter((o) => {
+    if (!cq) return true;
+    return [o.shopifyOrderName, o.reference, o.customerName, o.phone, o.wilaya, o.commune, o.dhdTracking, o.confirmedBy, o.deliverySchedule]
+      .some((f) => String(f || '').toLowerCase().includes(cq));
+  });
+  const confBody = document.getElementById('confirmedOrdersBody');
+  if (confBody) {
+    confBody.innerHTML = confFiltered.length === 0
+      ? '<tr><td colspan="8" class="empty">لا توجد طلبيات مؤكدة بعد — بمجرد تأكيد أي طلبية تنتقل هنا تلقائياً.</td></tr>'
+      : confFiltered.map((o) => {
+        const [cls, lbl] = shStatusBadge[o.confirmationStatus] || ['badge-green', o.confirmationStatus];
+        const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
+        const oid = esc(o._id);
+        const schedText = o.deliverySchedule || o.customStatusNote || '';
+        const acts = [];
+        if (o.confirmationStatus === 'confirmed') {
+          acts.push(`<button class="btn btn-sm btn-primary" onclick="shopifyAction('${oid}','send-dhd')">🚚 إرسال لـ DHD</button>`);
+        }
+        acts.push(`<button class="btn btn-sm btn-info" onclick="openWaChatModal('${oid}')" title="محادثة واتساب">💬 محادثة</button>`);
+        acts.push(`<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل">✏️</button>`);
+        acts.push(`<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`);
+        return `<tr>
+          <td><b>${esc(o.shopifyOrderName || o.reference)}</b></td>
+          <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div></td>
+          <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div></td>
+          <td>${itemsStr}</td>
+          <td><b>${fmtMoney(o.totalAmount)}</b></td>
+          <td>
+            <span class="badge ${cls}">${lbl}</span>
+            ${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ أكدها: ${esc(o.confirmedBy)}</span></div>` : ''}
+            ${schedText ? `<div style="margin-top:4px"><span class="badge badge-purple" style="font-size:11px">${esc(schedText)}</span></div>` : ''}
+          </td>
+          <td>${o.dhdTracking ? `<code>${esc(o.dhdTracking)}</code>` : '-'}</td>
+          <td><div class="actions-cell">${acts.join('')}</div></td>
+        </tr>`;
+      }).join('');
+  }
+
   // ===== تتبع الطلبيات بعد الإرسال (Post-Dispatch Tracking) =====
   const sentOrders = shOrders.filter((o) =>
     o.confirmationStatus === 'sent_to_dhd' || Boolean(o.dhdTracking) || (o.trackingStatus && o.trackingStatus !== 'none')
@@ -568,6 +630,9 @@ function renderOrders() {
 
   const dhdList = state.dashboard.dhdOrders || [];
   document.getElementById('dhdCount').textContent = dhdList.length;
+  if (document.getElementById('tabTrackingCount')) {
+    document.getElementById('tabTrackingCount').textContent = Math.max(sentOrders.length, dhdList.length);
+  }
   const q = state.dhdSearch.toLowerCase().trim();
   const dhdFiltered = dhdList.filter((o) => {
     const k = o.norm.key;
@@ -1507,6 +1572,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('shSearch')?.addEventListener('input', (e) => {
     state.shSearch = e.target.value;
+    renderOrders();
+  });
+
+  document.getElementById('confSearch')?.addEventListener('input', (e) => {
+    state.confSearch = e.target.value;
     renderOrders();
   });
 
