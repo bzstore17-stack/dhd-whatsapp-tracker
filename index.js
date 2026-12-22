@@ -2424,26 +2424,9 @@ ${storeUrl}
                             if (history.length > 8) history.splice(0, history.length - 8);
                             global.chatHistory.set(from, history);
 
-                            const elevenKey = process.env.ELEVENLABS_API_KEY || appSettings.elevenlabsApiKey || config.elevenlabs_api_key;
-                            const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID || appSettings.elevenlabsVoiceId || config.elevenlabs_voice_id || 'pNInz6obpgDQGcFmaJgB';
                             let sentAsVoice = false;
-                            if (isAudio && elevenKey && elevenVoiceId) {
-                                try {
-                                    const ttsRes = await axios.post(
-                                        `https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`,
-                                        { text: aiText, model_id: 'eleven_multilingual_v2' },
-                                        {
-                                            headers: { 'xi-api-key': elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
-                                            responseType: 'arraybuffer',
-                                            timeout: 15000
-                                        }
-                                    );
-                                    await sock.sendMessage(from, { audio: Buffer.from(ttsRes.data), mimetype: 'audio/mpeg', ptt: true }, { quoted: msg });
-                                    sentAsVoice = true;
-                                    console.log(`🎙️ ✅ تم الرد بفوكال (ElevenLabs) على الزبون: ${from}`);
-                                } catch (ttsErr) {
-                                    console.error('⚠️ تعذر توليد الفوكال:', ttsErr.message);
-                                }
+                            if (isAudio) {
+                                sentAsVoice = await sendVoiceNote(from, aiText, { quoted: msg });
                             }
                             if (!sentAsVoice) {
                                 await sock.sendMessage(from, { text: aiText }, { quoted: msg });
@@ -2481,22 +2464,48 @@ function getStockSummary(orders) {
     return summary;
 }
 
-async function sendVoiceNote(waId, spokenText) {
+async function sendVoiceNote(waId, spokenText, sendOpts = undefined) {
     const elevenKey = process.env.ELEVENLABS_API_KEY || appSettings.elevenlabsApiKey || config.elevenlabs_api_key;
     const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID || appSettings.elevenlabsVoiceId || config.elevenlabs_voice_id || 'pNInz6obpgDQGcFmaJgB';
     if (!elevenKey || !elevenVoiceId || !waId || !spokenText || !isConnected) return false;
     try {
-        const ttsRes = await axios.post(
-            `https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`,
-            { text: spokenText, model_id: 'eleven_multilingual_v2' },
-            {
-                headers: { 'xi-api-key': elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
-                responseType: 'arraybuffer',
-                timeout: 15000
-            }
-        );
-        await sock.sendMessage(waId, { audio: Buffer.from(ttsRes.data), mimetype: 'audio/mpeg', ptt: true });
-        console.log(`🎙️ ✅ تم إرسال فوكال تتبع (ElevenLabs) إلى ${waId}`);
+        let buf = null;
+        let isOgg = false;
+        // 1) محاولة جلب صيغة OGG/Opus الأصلية للواتساب (ptt: true)
+        try {
+            const oggRes = await axios.post(
+                `https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}?output_format=opus_48000_64`,
+                { text: spokenText, model_id: 'eleven_multilingual_v2' },
+                {
+                    headers: { 'xi-api-key': elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/ogg' },
+                    responseType: 'arraybuffer',
+                    timeout: 15000
+                }
+            );
+            buf = Buffer.from(oggRes.data);
+            isOgg = buf.length > 4 && buf.slice(0, 4).toString('ascii') === 'OggS';
+        } catch (e) {}
+
+        // 2) في حال عدم توفر Opus، نستخدم MP3 مع ptt: false حتى يشتغل بدون أي خلل على أندرويد
+        if (!buf || buf.length < 100) {
+            const mp3Res = await axios.post(
+                `https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`,
+                { text: spokenText, model_id: 'eleven_multilingual_v2' },
+                {
+                    headers: { 'xi-api-key': elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
+                    responseType: 'arraybuffer',
+                    timeout: 15000
+                }
+            );
+            buf = Buffer.from(mp3Res.data);
+            isOgg = false;
+        }
+
+        const msgPayload = isOgg
+            ? { audio: buf, mimetype: 'audio/ogg; codecs=opus', ptt: true }
+            : { audio: buf, mimetype: 'audio/mpeg', ptt: false };
+        await sock.sendMessage(waId, msgPayload, sendOpts);
+        console.log(`🎙️ ✅ تم إرسال فوكال (${isOgg ? 'OGG/Opus PTT' : 'MP3'}) إلى ${waId}`);
         return true;
     } catch (e) {
         console.error('⚠️ تعذر إرسال فوكال ElevenLabs:', e.message);
