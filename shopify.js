@@ -357,6 +357,67 @@ async function fetchShopifyDraftOrders(settings = {}) {
     return Array.isArray(res.data?.draft_orders) ? res.data.draft_orders : [];
 }
 
+async function fetchRecentShopifyOrders(settings = {}, limit = 50) {
+    const rawDomain = String(settings.shopifyStoreDomain || process.env.SHOPIFY_STORE_DOMAIN || '').trim();
+    const token = String(settings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN || '').trim();
+    if (!rawDomain || !token) {
+        throw new Error('يرجى إدخال رابط متجر Shopify و Admin API Token (shpat_...) في الإعدادات أولاً');
+    }
+    const domain = rawDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const res = await axios.get(`https://${domain}/admin/api/2024-10/orders.json?status=any&limit=${limit}`, {
+        headers: { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' },
+        timeout: 15000
+    });
+    return Array.isArray(res.data?.orders) ? res.data.orders : [];
+}
+
+async function fulfillShopifyOrder(order, trackingNumber, settings = {}) {
+    const rawDomain = String(settings.shopifyStoreDomain || process.env.SHOPIFY_STORE_DOMAIN || '').trim();
+    const token = String(settings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN || '').trim();
+    if (!rawDomain || !token || !order?.shopifyOrderId || String(order.shopifyOrderId).startsWith('manual_')) {
+        return { skipped: true };
+    }
+    const domain = rawDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const headers = { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' };
+    try {
+        const foRes = await axios.get(`https://${domain}/admin/api/2024-10/orders/${order.shopifyOrderId}/fulfillment_orders.json`, { headers, timeout: 10000 });
+        const fos = Array.isArray(foRes.data?.fulfillment_orders) ? foRes.data.fulfillment_orders : [];
+        const openFo = fos.find((f) => f.status === 'open' || f.status === 'in_progress');
+        if (!openFo) return { skipped: true, reason: 'already_fulfilled' };
+
+        await axios.post(`https://${domain}/admin/api/2024-10/fulfillments.json`, {
+            fulfillment: {
+                line_items_by_fulfillment_order: [{ fulfillment_order_id: openFo.id }],
+                tracking_info: {
+                    number: String(trackingNumber || order.dhdTracking || ''),
+                    company: 'DHD Express'
+                },
+                notify_customer: false
+            }
+        }, { headers, timeout: 12000 });
+        return { ok: true };
+    } catch (e) {
+        console.warn('⚠️ تعذر تحديث Fulfillment في Shopify:', e.response?.data?.errors || e.message);
+        return { ok: false, error: e.message };
+    }
+}
+
+async function cancelShopifyOrder(order, settings = {}) {
+    const rawDomain = String(settings.shopifyStoreDomain || process.env.SHOPIFY_STORE_DOMAIN || '').trim();
+    const token = String(settings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN || '').trim();
+    if (!rawDomain || !token || !order?.shopifyOrderId || String(order.shopifyOrderId).startsWith('manual_')) {
+        return { skipped: true };
+    }
+    const domain = rawDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const headers = { 'X-Shopify-Access-Token': token, 'Content-Type': 'application/json' };
+    try {
+        await axios.post(`https://${domain}/admin/api/2024-10/orders/${order.shopifyOrderId}/cancel.json`, { reason: 'customer' }, { headers, timeout: 10000 });
+        return { ok: true };
+    } catch (e) {
+        return { ok: false, error: e.message };
+    }
+}
+
 module.exports = {
     verifyShopifyHmac,
     parseShopifyOrder,
@@ -367,5 +428,8 @@ module.exports = {
     buildSecondConfirmButtonMessage,
     buildSmsConfirmationMessage,
     buildDraftRecoveryMessage,
-    fetchShopifyDraftOrders
+    fetchShopifyDraftOrders,
+    fetchRecentShopifyOrders,
+    fulfillShopifyOrder,
+    cancelShopifyOrder
 };

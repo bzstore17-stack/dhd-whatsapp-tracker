@@ -122,8 +122,11 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>🚨 تنبيهات عاجلة وإجراءات فورية</h3>
-              <button class="btn btn-sm" onclick="switchView('agents')">اسأل الموظفين الذكيين ←</button>
+              <h3>🔔 نظام التنبيهات الذكي</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-sm btn-warn" onclick="dispatchSmartAlertsNow(this)">📲 إرسال للواتساب وتيليجرام</button>
+                <button class="btn btn-sm" onclick="switchView('agents')">اسأل الموظفين الذكيين ←</button>
+              </div>
             </div>
             <div id="urgentAlertsBox"></div>
           </div>
@@ -146,8 +149,11 @@
           </div>
           <div class="topbar-actions">
             <button class="btn btn-primary" onclick="openNewOrderModal()">+ طلبية جديدة / تجربة</button>
+            <button class="btn btn-info" onclick="syncShopifyOrdersNow(this)">🔄 سحب طلبيات Shopify</button>
             <button class="btn btn-warn" onclick="syncShopifyDraftsNow(this)">📝 فحص Draft Orders</button>
             <button class="btn" onclick="syncDhdNow(this)">🔄 مزامنة DHD</button>
+            <button class="btn btn-danger" onclick="cleanupTestOrdersNow(this)">🧹 تنظيف التجريبية</button>
+            <a class="btn" href="/api/print/orders" target="_blank">🖨️ طباعة / Manifest</a>
             <a class="btn btn-info" href="/api/export.csv">📥 CSV</a>
           </div>
         </div>
@@ -176,6 +182,7 @@
           <div id="bulkOrdersBar" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:10px;background:var(--info-dim);border:1px solid rgba(56,189,248,0.35);border-radius:10px">
             <span>✅ تم تحديد <b id="bulkSelectedCount">0</b> طلبية</span>
             <button type="button" class="btn btn-sm btn-primary" onclick="bulkShopifyAction('bulk-dhd', this)">🚚 إرسال المحددة لـ DHD</button>
+            <button type="button" class="btn btn-sm btn-info" onclick="printSelectedOrders()">🖨️ طباعة المحددة</button>
             <button type="button" class="btn btn-sm btn-danger" onclick="bulkShopifyAction('bulk-cancel', this)">❌ إلغاء المحددة</button>
           </div>
           <div class="table-wrap">
@@ -349,6 +356,29 @@
             </table>
           </div>
         </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <h3>🏭 دفتر الموردين والديون (Fournisseurs)</h3>
+            <button class="btn btn-sm btn-primary" onclick="openSupplierModal()">+ فاتورة / مورد جديد</button>
+          </div>
+          <div id="suppliersSummaryBar" class="text-muted" style="font-size:13px;margin-bottom:10px"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>المورد</th>
+                  <th>السلعة / البيان</th>
+                  <th>إجمالي الفاتورة</th>
+                  <th>المدفوع</th>
+                  <th>المتبقي (دين)</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="suppliersBody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ===== 4. الحساب المالي والمحاسبة ===== -->
@@ -359,6 +389,7 @@
             <p>صافي الربح الحقيقي، أموالك عند DHD، المصاريف، رأس المال، وأداء كل ولاية</p>
           </div>
           <div class="topbar-actions">
+            <a class="btn" href="/api/print/finance" target="_blank">🖨️ تقرير PDF</a>
             <button class="btn btn-info" onclick="openSettlementModal()">🏦 تسجيل دفعة DHD</button>
             <button class="btn btn-warn" onclick="openAdModal()">📣 + حملة إعلانات</button>
             <button class="btn btn-danger" onclick="openExpenseModal()">+ تسجيل مصروف</button>
@@ -367,6 +398,21 @@
         </div>
 
         <div id="finKpis" class="kpi-grid"></div>
+
+        <div class="grid-2" style="margin-top:16px">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>🎯 الهدف الشهري للربح الصافي</h3>
+            </div>
+            <div id="monthlyGoalBox"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <h3>📈 تطور المبيعات والأرباح (آخر 14 يوم)</h3>
+            </div>
+            <div id="dailyChartBox"></div>
+          </div>
+        </div>
 
         <div class="grid-2">
           <div class="panel">
@@ -933,6 +979,33 @@
                 </div>
                 <input id="setAutoRecoverDrafts" type="checkbox">
               </label>
+
+              <label class="toggle-row">
+                <div>
+                  <b>مزامنة دفتر تيليجرام "شراكة عمل" مع الحساب المالي تلقائياً</b>
+                  <div class="text-muted" style="font-size:12px">كل مصروف أو سحب أو رأس مال مؤكد في تيليجرام ينعكس مباشرة في صافي الربح والصندوق</div>
+                </div>
+                <input id="setSyncTgFinance" type="checkbox">
+              </label>
+
+              <div class="grid-2" style="gap:10px;margin-top:8px">
+                <div class="form-group">
+                  <label>ساعة التقرير الليلي في تيليجرام (HH:MM)</label>
+                  <input id="setTgNightlyHour" type="text" placeholder="23:00">
+                </div>
+                <div class="form-group">
+                  <label>🎯 الهدف الشهري للربح الصافي (دج)</label>
+                  <input id="setMonthlyGoal" type="number" min="0" step="1000" placeholder="100000">
+                </div>
+                <div class="form-group">
+                  <label>🔔 تنبيه تجاوز تكلفة الطلبية CPA (دج)</label>
+                  <input id="setMaxCpaAlert" type="number" min="0" step="50" placeholder="1200">
+                </div>
+                <div class="form-group">
+                  <label>🔔 تنبيه ارتفاع نسبة الرتور (%)</label>
+                  <input id="setMaxReturnAlert" type="number" min="1" max="100" step="1" placeholder="30">
+                </div>
+              </div>
             </div>
 
             <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
@@ -1482,6 +1555,43 @@
       <div class="modal-foot">
         <button type="button" class="btn" onclick="closeModal('partnerLedgerModal')">إلغاء</button>
         <button type="submit" class="btn btn-primary">حفظ وتوثيق</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="supplierModal">
+    <form id="supplierForm">
+      <div class="modal-head">
+        <h3>🏭 إضافة فاتورة مورد</h3>
+        <button type="button" class="btn btn-sm" onclick="closeModal('supplierModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field">
+            <label>اسم المورد / الجملة *</label>
+            <input id="supName" class="input" required placeholder="مثال: مورد العلمة / علي">
+          </div>
+          <div class="field">
+            <label>السلعة / البيان</label>
+            <input id="supProduct" class="input" placeholder="مثال: 50 قطعة حامل أحذية">
+          </div>
+          <div class="field">
+            <label>إجمالي الفاتورة (دج) *</label>
+            <input id="supTotal" type="number" min="0" step="1" class="input" required placeholder="150000">
+          </div>
+          <div class="field">
+            <label>المدفوع حالياً (دج)</label>
+            <input id="supPaid" type="number" min="0" step="1" class="input" placeholder="0">
+          </div>
+          <div class="field full">
+            <label>ملاحظة</label>
+            <input id="supNote" class="input" placeholder="اختياري">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" onclick="closeModal('supplierModal')">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ الفاتورة</button>
       </div>
     </form>
   </dialog>

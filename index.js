@@ -14,7 +14,7 @@ const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
-const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, getHonorific, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
+const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, getHonorific, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders, fetchRecentShopifyOrders, fulfillShopifyOrder, cancelShopifyOrder } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
 // 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
@@ -272,6 +272,7 @@ async function dispatchOrderToDhd(order) {
         await db.upsert('shopify_orders', order);
         await deductStockForOrder(order);
         googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
+        fulfillShopifyOrder(order, result.tracking, appSettings).catch(() => {});
 
         // إشعار الزبون برقم التتبع
         const waId = formatWhatsAppNumber(order.phone);
@@ -706,7 +707,7 @@ async function runAutoFollowUpCycle() {
 
 async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
     const isStaffOnly = sessionUser && sessionUser.role === 'confirm_only';
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -717,7 +718,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         db.list('blacklist'),
         db.list('activity_logs'),
         db.list('partner_ledger'),
-        db.list('product_research')
+        db.list('product_research'),
+        db.list('suppliers')
     ]);
 
     const summary = computeFinancialSummary({
@@ -728,6 +730,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         capitalLogs,
         dhdSettlements,
         adCampaigns,
+        partnerLedger,
+        suppliers,
         settings: appSettings,
         lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
     });
@@ -766,6 +770,11 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         elevenlabsVoiceId: appSettings.elevenlabsVoiceId || 'pNInz6obpgDQGcFmaJgB',
         autoVoiceTracking: appSettings.autoVoiceTracking !== false,
         elevenlabsConfigured: Boolean(process.env.ELEVENLABS_API_KEY || appSettings.elevenlabsApiKey || config.elevenlabs_api_key),
+        telegramNightlyHour: appSettings.telegramNightlyHour || '23:00',
+        monthlyProfitGoal: appSettings.monthlyProfitGoal ?? 100000,
+        maxCampaignCpaAlert: appSettings.maxCampaignCpaAlert ?? 1200,
+        maxReturnRateAlert: appSettings.maxReturnRateAlert ?? 30,
+        syncTelegramToFinance: appSettings.syncTelegramToFinance !== false,
         staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, role: u.role || 'confirm_only', createdAt: u.createdAt }))
     };
 
@@ -817,7 +826,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         activityLogs: isStaffOnly ? [] : sortedActivity,
         partnerLedger: isStaffOnly ? [] : sortedPartnerLedger,
         partnerLedgerSummary: isStaffOnly ? null : partnerLedgerSummary,
-        productResearch: isStaffOnly ? [] : productResearchList.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        productResearch: isStaffOnly ? [] : productResearchList.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
+        suppliers: isStaffOnly ? [] : suppliers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
     };
 }
 
@@ -1402,6 +1412,7 @@ const server = http.createServer(async (req, res) => {
                 await db.upsert('shopify_orders', order);
                 await logActivity(actor, `${lbl} — ${order.shopifyOrderName || order.reference}`, order.customerName);
                 googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
+                if (action === 'cancel') cancelShopifyOrder(order, appSettings).catch(() => {});
                 return sendJson(res, 200, { ok: true, message: `✅ ${lbl} (${actor})` });
             }
             if (action === 'confirm' || action === 'send-dhd') {
@@ -1722,6 +1733,11 @@ const server = http.createServer(async (req, res) => {
             if (b.autoVoiceTracking !== undefined) {
                 patch.autoVoiceTracking = Boolean(b.autoVoiceTracking);
             }
+            if (b.telegramNightlyHour !== undefined) patch.telegramNightlyHour = String(b.telegramNightlyHour || '23:00').trim();
+            if (b.monthlyProfitGoal !== undefined) patch.monthlyProfitGoal = Math.max(1000, Number(b.monthlyProfitGoal) || 100000);
+            if (b.maxCampaignCpaAlert !== undefined) patch.maxCampaignCpaAlert = Math.max(100, Number(b.maxCampaignCpaAlert) || 1200);
+            if (b.maxReturnRateAlert !== undefined) patch.maxReturnRateAlert = Math.min(95, Math.max(5, Number(b.maxReturnRateAlert) || 30));
+            if (b.syncTelegramToFinance !== undefined) patch.syncTelegramToFinance = Boolean(b.syncTelegramToFinance);
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
             }
@@ -1965,6 +1981,113 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true });
         }
 
+        // 🔄 سحب الطلبيات المفتوحة/المفقودة من Shopify Admin API
+        if (pathname === '/api/shopify/orders/sync' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const rawOrders = await fetchRecentShopifyOrders(appSettings, 50);
+            let imported = 0;
+            for (const rawOrd of rawOrders) {
+                const parsed = parseShopifyOrder(rawOrd, appSettings);
+                const exists = await db.get('shopify_orders', parsed._id);
+                if (!exists) {
+                    await db.upsert('shopify_orders', parsed);
+                    imported++;
+                }
+            }
+            await logActivity(actor, 'سحب طلبيات Shopify', `المفحوصة: ${rawOrders.length} | الجديدة: ${imported}`);
+            return sendJson(res, 200, { ok: true, checked: rawOrders.length, imported, message: `🔄 تم فحص ${rawOrders.length} طلبية من Shopify (تم استيراد ${imported} جديدة)` });
+        }
+
+        // 🧹 تنظيف كل الطلبيات التجريبية (#BZ-...)
+        if (pathname === '/api/shopify-orders/cleanup-test' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const all = await db.list('shopify_orders');
+            let removed = 0;
+            for (const o of all) {
+                if (o.isTest || String(o.shopifyOrderName || '').startsWith('#BZ-') || String(o.shopifyOrderId || '').startsWith('manual_')) {
+                    await db.remove('shopify_orders', o._id);
+                    removed++;
+                }
+            }
+            await logActivity(actor, 'تنظيف الطلبيات التجريبية', `تم حذف ${removed} طلبية`);
+            return sendJson(res, 200, { ok: true, removed, message: `🧹 تم حذف ${removed} طلبية تجريبية بنجاح` });
+        }
+
+        // 🏭 إدارة ديون وفواتير الموردين (Fournisseurs)
+        if (pathname === '/api/suppliers' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const doc = {
+                _id: db.genId('sup'),
+                name: String(b.name || '').trim() || 'مورد',
+                productName: String(b.productName || '').trim(),
+                totalAmount: Math.max(0, Number(b.totalAmount) || 0),
+                paidAmount: Math.max(0, Number(b.paidAmount) || 0),
+                note: String(b.note || '').trim(),
+                date: b.date || new Date().toISOString().slice(0, 10),
+                createdAt: new Date().toISOString()
+            };
+            if (!doc.totalAmount) return sendJson(res, 400, { error: 'المبلغ الإجمالي مطلوب' });
+            await db.upsert('suppliers', doc);
+            await logActivity(actor, 'إضافة فاتورة مورد', `${doc.name}: ${doc.totalAmount} دج`);
+            return sendJson(res, 200, { ok: true, supplier: doc });
+        }
+        const supPayMatch = pathname.match(/^\/api\/suppliers\/([^/]+)\/pay$/);
+        if (supPayMatch && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const sup = await db.get('suppliers', decodeURIComponent(supPayMatch[1]));
+            if (!sup) return sendJson(res, 404, { error: 'الفاتورة غير موجودة' });
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const addAmt = Math.max(0, Number(b.amount) || 0);
+            sup.paidAmount = Math.min(sup.totalAmount, (Number(sup.paidAmount) || 0) + addAmt);
+            sup.updatedAt = new Date().toISOString();
+            await db.upsert('suppliers', sup);
+            await logActivity(actor, 'تسديد دفعة للمورد', `${sup.name}: +${addAmt} دج`);
+            return sendJson(res, 200, { ok: true, supplier: sup });
+        }
+        const supDelMatch = pathname.match(/^\/api\/suppliers\/([^/]+)$/);
+        if (supDelMatch && req.method === 'DELETE') {
+            await db.remove('suppliers', decodeURIComponent(supDelMatch[1]));
+            return sendJson(res, 200, { ok: true });
+        }
+
+        // 🔔 إرسال التنبيهات الذكية فوراً على الواتساب وتيليجرام
+        if (pathname === '/api/smart-alerts/dispatch' && req.method === 'POST') {
+            const sentCount = await dispatchSmartAlerts(true);
+            return sendJson(res, 200, { ok: true, sentCount, message: sentCount > 0 ? `🔔 تم إرسال ${sentCount} تنبيه ذكي للواتساب وتيليجرام` : '✅ لا توجد تنبيهات ذكية حرجة حالياً' });
+        }
+
+        // 🖨️ صفحة طباعة البوليصات وكشف التسليم اليومي (Manifest)
+        if (pathname === '/api/print/orders' && req.method === 'GET') {
+            const idsParam = urlObj.searchParams.get('ids') || '';
+            const filterIds = idsParam ? idsParam.split(',').filter(Boolean) : [];
+            const all = await db.list('shopify_orders');
+            const list = filterIds.length > 0
+                ? all.filter((o) => filterIds.includes(String(o._id)))
+                : all.filter((o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd').slice(0, 30);
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            const cardsHtml = list.map((o) => `
+              <div class="slip">
+                <div class="head"><strong>${getStoreName()}</strong><span>${o.shopifyOrderName || o.reference}</span></div>
+                <div><b>الزبون:</b> ${o.customerName} — <span dir="ltr">${o.phone}</span></div>
+                <div><b>الولاية:</b> ${o.wilaya} | <b>البلدية:</b> ${o.commune} (${o.stopDesk ? 'مكتب Stop Desk' : 'توصيل للمنزل'})</div>
+                <div><b>المنتجات:</b> ${(o.items || []).map((i) => `${i.name} ×${i.qty}`).join('، ')}</div>
+                <div class="foot"><span><b>المبلغ:</b> ${Math.round(Number(o.totalAmount) || 0).toLocaleString()} دج</span><span><b>تتبع DHD:</b> ${o.dhdTracking || 'غير مرسل'}</span></div>
+              </div>
+            `).join('');
+            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>طباعة البوليصات — ${getStoreName()}</title><style>body{font-family:system-ui,Tahoma,sans-serif;padding:16px;color:#111} .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px} .slip{border:1.5px dashed #334155;border-radius:8px;padding:12px;margin-bottom:10px;page-break-inside:avoid;line-height:1.7} .head,.foot{display:flex;justify-content:space-between;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:6px} .foot{border-bottom:none;border-top:1px solid #cbd5e1;padding-top:4px;margin-top:6px;margin-bottom:0} @media print{.no-print{display:none}}</style></head><body><div class="top"><h2>📦 كشف وبوليصات التوصيل — ${getStoreName()} (${list.length})</h2><button class="no-print" onclick="window.print()" style="padding:8px 16px;font-size:15px;cursor:pointer">🖨️ طباعة / PDF</button></div>${cardsHtml || '<p>لا توجد طلبيات محددة أو مؤكدة للطباعة.</p>'}</body></html>`);
+        }
+
+        // 🖨️ التقرير المالي الشهري للطباعة (PDF)
+        if (pathname === '/api/print/finance' && req.method === 'GET') {
+            const payload = await buildDashboardPayload(sessionUser);
+            const s = payload.summary;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>التقرير المالي — ${getStoreName()}</title><style>body{font-family:system-ui,Tahoma,sans-serif;padding:24px;color:#0f172a;max-width:800px;margin:auto} table{width:100%;border-collapse:collapse;margin:16px 0} th,td{border:1px solid #cbd5e1;padding:10px;text-align:right} th{background:#f1f5f9} @media print{.no-print{display:none}}</style></head><body><div style="display:flex;justify-content:space-between;align-items:center"><h2>📊 التقرير المالي الرسمي — ${getStoreName()}</h2><button class="no-print" onclick="window.print()" style="padding:8px 16px;font-size:15px;cursor:pointer">🖨️ طباعة PDF</button></div><p>تاريخ التقرير: ${new Date().toLocaleDateString('fr-DZ')}</p><table><tr><th>البند</th><th>القيمة</th></tr><tr><td>المبيعات المسلمة (${s.orders.delivered} طلبية)</td><td>${Math.round(s.revenue.delivered).toLocaleString()} دج</td></tr><tr><td>أموال غير محصلة عند DHD</td><td>${Math.round(s.dhdSettlement.remainingNet).toLocaleString()} دج</td></tr><tr><td>تكلفة البضاعة المباعة (COGS)</td><td>${Math.round(s.costs.cogs).toLocaleString()} دج</td></tr><tr><td>رسوم التوصيل + خسائر الروتور</td><td>${Math.round(s.costs.deliveryFees + s.costs.returnFees).toLocaleString()} دج</td></tr><tr><td>المصاريف التشغيلية (بما فيها تيليجرام)</td><td>${Math.round(s.costs.operatingExpenses).toLocaleString()} دج</td></tr><tr><td><b>صافي الربح الحقيقي</b></td><td><b>${Math.round(s.profit.net).toLocaleString()} دج</b></td></tr><tr><td><b>رصيد الصندوق</b></td><td><b>${Math.round(s.cashbox.balance).toLocaleString()} دج</b></td></tr><tr><td>حصة ${s.partners.partner1.name} (${s.partners.partner1.share}%) — المتبقي</td><td>${Math.round(s.partners.partner1.remaining).toLocaleString()} دج</td></tr><tr><td>حصة ${s.partners.partner2.name} (${s.partners.partner2.share}%) — المتبقي</td><td>${Math.round(s.partners.partner2.remaining).toLocaleString()} دج</td></tr></table></body></html>`);
+        }
+
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not found');
     } catch (err) {
@@ -2062,20 +2185,95 @@ async function startWhatsApp() {
             if (!intervalsStarted) {
                 intervalsStarted = true;
 
-                // ✅ فحص مستمر كل 5 دقائق + تذكير المعلّقين
+const sentSmartAlertCache = new Map();
+
+async function dispatchSmartAlerts(forceAll = false) {
+    try {
+        const [shopifyOrders, inventory, expenses, capitalLogs, dhdSettlements, adCampaigns, partnerLedger, suppliers] = await Promise.all([
+            db.list('shopify_orders'), db.list('inventory'), db.list('expenses'),
+            db.list('capital_logs'), db.list('dhd_settlements'), db.list('ad_campaigns'),
+            db.list('partner_ledger'), db.list('suppliers')
+        ]);
+        const summary = computeFinancialSummary({
+            dhdOrders: cachedOrders, shopifyOrders, inventory, expenses, capitalLogs,
+            dhdSettlements, adCampaigns, partnerLedger, suppliers, settings: appSettings,
+            lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
+        });
+        const alerts = summary.smartAlerts || [];
+        const now = Date.now();
+        const toSend = alerts.filter((a) => {
+            if (forceAll) return true;
+            const prev = sentSmartAlertCache.get(a.key) || 0;
+            return (now - prev) > 12 * 3600000;
+        });
+        if (toSend.length === 0) return 0;
+
+        toSend.forEach((a) => sentSmartAlertCache.set(a.key, now));
+        const msgText = `🔔 *نظام التنبيهات الذكي — ${getStoreName()}*\n\n` +
+            toSend.map((a) => `*${a.title}*\n   ${a.detail}`).join('\n\n');
+
+        if (isConnected) await sendToAdmins(msgText).catch(() => {});
+        const tgTok = telegramBot.getTelegramToken(appSettings, config);
+        if (tgTok && appSettings.telegramGroupId) {
+            await axios.post(`https://api.telegram.org/bot${tgTok}/sendMessage`, {
+                chat_id: appSettings.telegramGroupId,
+                text: msgText,
+                parse_mode: 'Markdown'
+            }, { timeout: 10000 }).catch(() => {});
+        }
+        return toSend.length;
+    } catch (e) {
+        return 0;
+    }
+}
+
+async function sendTelegramNightlyReport() {
+    try {
+        const tgTok = telegramBot.getTelegramToken(appSettings, config);
+        const groupId = appSettings.telegramGroupId;
+        if (!tgTok || !groupId) return;
+        const payload = await buildDashboardPayload();
+        const s = payload.summary;
+        const pSum = payload.partnerLedgerSummary;
+        const msg =
+`🌙 *التقرير الليلي التلقائي — ${getStoreName()}* (${new Date().toLocaleDateString('fr-DZ')})
+
+📦 *الطلبيات:* مسلّمة ${s.orders.delivered} (${s.orders.deliveryRate}%) | روتور ${s.orders.returned + s.orders.cancelled} (${s.orders.returnRate}%)
+💰 *المبيعات المسلمة:* ${Math.round(s.revenue.delivered).toLocaleString()} دج
+💸 *المصاريف (مع تيليجرام):* ${Math.round(s.costs.operatingExpenses).toLocaleString()} دج
+🏆 *صافي الربح الحقيقي:* ${Math.round(s.profit.net).toLocaleString()} دج
+🏦 *رصيد الصندوق:* ${Math.round(s.cashbox.balance).toLocaleString()} دج
+${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.balanceSummary}` : ''}`;
+
+        await axios.post(`https://api.telegram.org/bot${tgTok}/sendMessage`, {
+            chat_id: groupId,
+            text: msg,
+            parse_mode: 'Markdown'
+        }, { timeout: 10000 });
+        console.log('🌙 ✅ تم إرسال التقرير الليلي في قروب تيليجرام');
+    } catch (e) {}
+}
+
+                // ✅ فحص مستمر كل 5 دقائق + تذكير المعلّقين + التنبيهات الذكية
                 setInterval(async () => {
                     if (isConnected) {
                         console.log('\n🔄 [فحص دوري] جاري البحث عن طلبيات جديدة...');
                         await checkAndNotifyOrders();
                         await runAutoFollowUpCycle();
+                        await dispatchSmartAlerts(false);
                     }
                 }, 5 * 60 * 1000);
 
-                // ⏰ تقرير يومي في الأوقات المجدولة
+                // ⏰ تقرير يومي في الأوقات المجدولة + تقرير تيليجرام الليلي (23:00)
                 setInterval(() => {
-                    if (!isConnected) return;
                     const now = new Date();
                     const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    const tgHour = appSettings.telegramNightlyHour || '23:00';
+                    if (currentTime === tgHour && lastCheckedMinute !== `tg_${currentTime}`) {
+                        lastCheckedMinute = `tg_${currentTime}`;
+                        sendTelegramNightlyReport();
+                    }
+                    if (!isConnected) return;
                     if ((config.scheduled_times || []).includes(currentTime) && lastCheckedMinute !== currentTime) {
                         lastCheckedMinute = currentTime;
                         console.log(`\n⏰ حان الوقت المجدول (${currentTime})! جاري إرسال التقرير اليومي...`);

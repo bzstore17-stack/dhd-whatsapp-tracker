@@ -542,17 +542,24 @@ function renderOverview() {
     </div>
   `).join('');
 
+  const smartAlerts = Array.isArray(sum.smartAlerts) ? sum.smartAlerts : [];
   const alerts = [];
   if (shopify.pendingConfirmation > 0) alerts.push(['badge-amber', `${shopify.pendingConfirmation} طلبية شوبيفاي بانتظار تأكيد الزبون في الواتساب`]);
   if (shopify.dhdError > 0) alerts.push(['badge-red', `${shopify.dhdError} طلبية تعذر إرسالها لـ DHD — تحتاج مراجعة`]);
   if (orders.tentative > 0) alerts.push(['badge-amber', `${orders.tentative} طلبية لم يرد صاحبها على الموزع`]);
   if (orders.stuck48h > 0) alerts.push(['badge-red', `${orders.stuck48h} طلبية معلّقة أكثر من 48 ساعة`]);
-  if (sum.costs.unmatchedCostOrders > 0) alerts.push(['badge-purple', `${sum.costs.unmatchedCostOrders} طلبية مسلّمة بدون سعر شراء مسجل في المخزون (أضف منتجاتك لحساب صافي ربح أدق)`]);
+  if (sum.costs.unmatchedCostOrders > 0) alerts.push(['badge-purple', `${sum.costs.unmatchedCostOrders} طلبية مسلّمة بدون سعر شراء مسجل في المخزون`]);
   if (inventory.lowStockItems.length > 0) alerts.push(['badge-red', `${inventory.lowStockItems.length} منتج وصل للحد الأدنى في المحل`]);
 
-  document.getElementById('urgentAlertsBox').innerHTML = alerts.length > 0
-    ? alerts.map(([cls, txt]) => `<div class="ledger-row"><span class="badge ${cls}" style="white-space:normal;text-align:right;line-height:1.5">${esc(txt)}</span></div>`).join('')
-    : '<div class="empty">✅ كل شيء ممتاز! لا توجد تنبيهات عاجلة حالياً.</div>';
+  const smartHtml = smartAlerts.map((a) => {
+    const cls = a.severity === 'danger' ? 'badge-red' : (a.severity === 'warn' ? 'badge-amber' : 'badge-info');
+    return `<div class="ledger-row" style="gap:8px;align-items:flex-start"><span class="badge ${cls}" style="white-space:normal;text-align:right;line-height:1.5"><b>${esc(a.title || 'تنبيه')}</b> — ${esc(a.detail || '')}</span></div>`;
+  }).join('');
+  const baseHtml = alerts.map(([cls, txt]) => `<div class="ledger-row"><span class="badge ${cls}" style="white-space:normal;text-align:right;line-height:1.5">${esc(txt)}</span></div>`).join('');
+
+  document.getElementById('urgentAlertsBox').innerHTML = (smartHtml || baseHtml)
+    ? `${smartHtml}${baseHtml}`
+    : '<div class="empty">✅ كل شيء ممتاز! لا توجد تنبيهات ذكية أو عاجلة حالياً.</div>';
 
   const actBox = document.getElementById('activityLogBox');
   if (actBox) {
@@ -860,6 +867,34 @@ function renderInventory() {
         <td>${esc(m.note || m.orderRef || '-')}</td>
       </tr>`;
     }).join('');
+
+  const suppliers = state.dashboard.suppliers || [];
+  const supDebt = state.dashboard.summary?.supplierDebt || { totalAmount: 0, paidAmount: 0, remainingDebt: 0 };
+  const supBar = document.getElementById('suppliersSummaryBar');
+  if (supBar) {
+    supBar.innerHTML = `إجمالي الفواتير: <b>${fmtMoney(supDebt.totalAmount)}</b> • المدفوع: <b class="text-green">${fmtMoney(supDebt.paidAmount)}</b> • المتبقي (دين): <b class="${supDebt.remainingDebt > 0 ? 'text-red' : 'text-green'}">${fmtMoney(supDebt.remainingDebt)}</b>`;
+  }
+  const supBody = document.getElementById('suppliersBody');
+  if (supBody) {
+    supBody.innerHTML = suppliers.length === 0
+      ? '<tr><td colspan="6" class="empty">لا توجد فواتير موردين مسجلة بعد.</td></tr>'
+      : suppliers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)).map((sp) => {
+        const total = Number(sp.totalAmount) || 0;
+        const paid = Number(sp.paidAmount) || 0;
+        const rem = Math.max(0, total - paid);
+        return `<tr>
+          <td><b>${esc(sp.name)}</b></td>
+          <td>${esc(sp.productName || sp.note || '-')}</td>
+          <td>${fmtMoney(total)}</td>
+          <td class="text-green">${fmtMoney(paid)}</td>
+          <td class="${rem > 0 ? 'text-red' : 'text-green'}"><b>${fmtMoney(rem)}</b></td>
+          <td><div class="actions-cell">
+            ${rem > 0 ? `<button class="btn btn-sm btn-primary" onclick="paySupplier('${esc(sp._id)}', ${rem})">💵 تسديد</button>` : '<span class="badge badge-green">خالص</span>'}
+            <button class="btn btn-sm btn-danger" onclick="deleteSupplier('${esc(sp._id)}')">🗑️</button>
+          </div></td>
+        </tr>`;
+      }).join('');
+  }
 }
 
 function renderFinance() {
@@ -873,6 +908,36 @@ function renderFinance() {
     <div class="kpi-card" style="--kpi-color:#ef4444"><div class="kpi-label"><span>إجمالي المصاريف</span><span>💸</span></div><div class="kpi-value text-red">${fmtMoney(costs.operatingExpenses + costs.supplierPurchases)}</div></div>
     <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>رصيد الصندوق المقدر</span><span>🏦</span></div><div class="kpi-value">${fmtMoney(cashbox.balance)}</div></div>
   `;
+
+  const goalBox = document.getElementById('monthlyGoalBox');
+  if (goalBox && s.monthlyGoal) {
+    const mg = s.monthlyGoal;
+    const pct = Math.max(0, Math.min(100, Number(mg.percent) || 0));
+    const rem = Math.max(0, (Number(mg.target) || 0) - (Number(mg.current) || 0));
+    goalBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+        <span>صافي الربح الحالي: <b class="${mg.current >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(mg.current)}</b></span>
+        <span>الهدف: <b>${fmtMoney(mg.target)}</b> (${pct}%)</span>
+      </div>
+      <div class="bar-track" style="height:14px"><div class="bar-fill" style="width:${pct}%;background:${pct >= 100 ? '#22c55e' : '#38bdf8'}"></div></div>
+      <div class="text-muted" style="font-size:12px;margin-top:8px">${rem > 0 ? `المتبقي لتحقيق الهدف: ${fmtMoney(rem)}` : '🎉 مبروك! تم تحقيق الهدف الشهري للربح الصافي!'}</div>
+    `;
+  }
+
+  const chartBox = document.getElementById('dailyChartBox');
+  if (chartBox) {
+    const series = Array.isArray(s.dailySeries) ? s.dailySeries : [];
+    const maxRev = Math.max(1, ...series.map((d) => Number(d.revenue) || 0));
+    chartBox.innerHTML = series.length === 0
+      ? '<div class="empty">لا توجد بيانات مبيعات آخر 14 يوم.</div>'
+      : series.slice(-7).map((d) => `
+        <div class="bar-row">
+          <span style="min-width:65px;font-size:12px">${esc(d.label || String(d.date || '').slice(5))}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.round(((Number(d.revenue) || 0) / maxRev) * 100)}%;background:#22c55e"></div></div>
+          <span class="bar-val">${d.orders} ط • ${fmtMoney(d.revenue)}</span>
+        </div>
+      `).join('');
+  }
 
   document.getElementById('pnlBox').innerHTML = `
     <div class="ledger-row"><span>(+) إجمالي المبيعات المسلمة (${orders.delivered} طلبية)</span><b class="text-green">${fmtMoney(revenue.delivered)}</b></div>
@@ -1084,6 +1149,21 @@ function renderSettingsAndBlacklist() {
   if (document.getElementById('setElevenVoiceId')) {
     document.getElementById('setElevenVoiceId').value = st.elevenlabsVoiceId || 'pNInz6obpgDQGcFmaJgB';
     document.getElementById('setAutoVoiceTracking').checked = st.autoVoiceTracking !== false;
+  }
+  if (document.getElementById('setSyncTgFinance')) {
+    document.getElementById('setSyncTgFinance').checked = st.syncTelegramToFinance !== false;
+  }
+  if (document.getElementById('setTgNightlyHour')) {
+    document.getElementById('setTgNightlyHour').value = st.telegramNightlyHour || '23:00';
+  }
+  if (document.getElementById('setMonthlyGoal')) {
+    document.getElementById('setMonthlyGoal').value = st.monthlyProfitGoal ?? 100000;
+  }
+  if (document.getElementById('setMaxCpaAlert')) {
+    document.getElementById('setMaxCpaAlert').value = st.maxCampaignCpaAlert ?? 1200;
+  }
+  if (document.getElementById('setMaxReturnAlert')) {
+    document.getElementById('setMaxReturnAlert').value = st.maxReturnRateAlert ?? 30;
   }
   state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
 
@@ -2176,7 +2256,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       shopifyStoreDomain: document.getElementById('setShopifyDomain')?.value.trim() || '',
       autoRecoverDrafts: Boolean(document.getElementById('setAutoRecoverDrafts')?.checked),
       elevenlabsVoiceId: document.getElementById('setElevenVoiceId')?.value.trim() || 'pNInz6obpgDQGcFmaJgB',
-      autoVoiceTracking: Boolean(document.getElementById('setAutoVoiceTracking')?.checked)
+      autoVoiceTracking: Boolean(document.getElementById('setAutoVoiceTracking')?.checked),
+      syncTelegramToFinance: document.getElementById('setSyncTgFinance') ? document.getElementById('setSyncTgFinance').checked : true,
+      telegramNightlyHour: document.getElementById('setTgNightlyHour')?.value.trim() || '23:00',
+      monthlyProfitGoal: Number(document.getElementById('setMonthlyGoal')?.value) || 100000,
+      maxCampaignCpaAlert: Number(document.getElementById('setMaxCpaAlert')?.value) || 1200,
+      maxReturnRateAlert: Number(document.getElementById('setMaxReturnAlert')?.value) || 30
     };
     const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
     if (shAdm) body.shopifyAdminToken = shAdm;
@@ -2373,6 +2458,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (err) { toast(err.message, true); }
   });
 
+  document.getElementById('supplierForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/suppliers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('supName').value.trim(),
+          productName: document.getElementById('supProduct').value.trim(),
+          totalAmount: Number(document.getElementById('supTotal').value) || 0,
+          paidAmount: Number(document.getElementById('supPaid').value) || 0,
+          note: document.getElementById('supNote').value.trim()
+        })
+      });
+      document.getElementById('supplierForm').reset();
+      closeModal('supplierModal');
+      toast('✅ تم تسجيل فاتورة المورد');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
   updateAlertBtnUI();
   await loadWilayas();
   await loadDashboard();
@@ -2380,3 +2485,80 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (document.visibilityState === 'visible') loadDashboard();
   }, 20000);
 });
+
+async function dispatchSmartAlertsNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/smart-alerts/dispatch', { method: 'POST', body: JSON.stringify({ force: true }) });
+    toast(res.sent > 0 ? `✅ تم إرسال ${res.sent} تنبيه ذكي للواتساب وتيليجرام` : (res.message || '✅ لا توجد تنبيهات ذكية جديدة'));
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function syncShopifyOrdersNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/shopify/orders/sync', { method: 'POST', body: JSON.stringify({}) });
+    toast(res.message || '✅ تمت مزامنة طلبيات Shopify');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function cleanupTestOrdersNow(btn) {
+  if (!confirm('هل تريد حذف جميع الطلبيات التجريبية (#BZ- أو test)؟')) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/shopify-orders/cleanup-test', { method: 'POST', body: JSON.stringify({}) });
+    toast(res.message || `✅ تم حذف ${res.removed || 0} طلبية تجريبية`);
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function printSelectedOrders() {
+  const ids = Array.from(document.querySelectorAll('.ord-select-cb:checked')).map((cb) => cb.value);
+  const url = ids.length > 0 ? `/api/print/orders?ids=${encodeURIComponent(ids.join(','))}` : '/api/print/orders';
+  window.open(url, '_blank');
+}
+
+function openSupplierModal() {
+  openModal('supplierModal');
+}
+
+async function paySupplier(id, remaining) {
+  const val = prompt(`كم دفعت للمورد؟ (المتبقي: ${remaining} دج)`, String(remaining));
+  if (val === null) return;
+  const amount = Number(val);
+  if (!Number.isFinite(amount) || amount <= 0) return toast('⚠️ أدخل مبلغاً صحيحاً', true);
+  try {
+    await api(`/api/suppliers/${encodeURIComponent(id)}/pay`, {
+      method: 'POST',
+      body: JSON.stringify({ amount })
+    });
+    toast('✅ تم تسجيل الدفعة للمورد');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function deleteSupplier(id) {
+  if (!confirm('حذف فاتورة هذا المورد؟')) return;
+  try {
+    await api(`/api/suppliers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('✅ تم حذف الفاتورة');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}

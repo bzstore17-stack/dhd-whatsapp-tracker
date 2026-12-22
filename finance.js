@@ -70,6 +70,8 @@ function computeFinancialSummary({
     capitalLogs = [],
     dhdSettlements = [],
     adCampaigns = [],
+    partnerLedger = [],
+    suppliers = [],
     settings = {},
     lowStockThreshold = 5
 }) {
@@ -226,6 +228,28 @@ function computeFinancialSummary({
         if (c.type === 'capital_in') totalCapitalIn += amt;
         else if (c.type === 'withdrawal' || c.type === 'partner_withdrawal') totalWithdrawals += amt;
         else if (c.type === 'cod_collected') manualCashIn += amt;
+    }
+
+    // ربط عمليات تيليجرام المؤكدة (شراكة عمل) بالمحاسبة تلقائياً
+    let telegramExpensesDzd = 0;
+    if (settings.syncTelegramToFinance !== false && Array.isArray(partnerLedger)) {
+        for (const le of partnerLedger) {
+            if (le.status !== 'confirmed') continue;
+            const amt = Number(le.amountDzd) || 0;
+            if (amt <= 0) continue;
+            if (le.type === 'expense' || le.type === 'usd_purchase') {
+                totalOperatingExpenses += amt;
+                telegramExpensesDzd += amt;
+                const cat = le.type === 'usd_purchase' ? 'شراء دولار (تيليجرام)' : 'مصاريف شراكة (تيليجرام)';
+                expensesByCategory[cat] = (expensesByCategory[cat] || 0) + amt;
+            } else if (le.type === 'capital_in') {
+                totalCapitalIn += amt;
+            } else if (le.type === 'withdrawal') {
+                totalWithdrawals += amt;
+            } else if (le.type === 'settlement') {
+                manualCashIn += amt;
+            }
+        }
     }
 
     // تقييم المخزون الحالي في المحل
@@ -401,8 +425,8 @@ function computeFinancialSummary({
     // حساب الشركاء وتقسيم الأرباح
     const p1Share = Math.min(100, Math.max(0, Number(settings.partner1Share ?? 50)));
     const p2Share = Math.min(100, Math.max(0, Number(settings.partner2Share ?? (100 - p1Share))));
-    const p1Name = String(settings.partner1Name || 'الشريك 1').trim();
-    const p2Name = String(settings.partner2Name || 'الشريك 2').trim();
+    const p1Name = String(settings.partner1Name || 'زينو بوزكري').trim();
+    const p2Name = String(settings.partner2Name || 'مصطفى إبراهيمي').trim();
     let p1Withdrawn = 0;
     let p2Withdrawn = 0;
     for (const c of capitalLogs) {
@@ -412,12 +436,67 @@ function computeFinancialSummary({
             else if (c.partner === 'partner2') p2Withdrawn += amt;
         }
     }
+    if (settings.syncTelegramToFinance !== false && Array.isArray(partnerLedger)) {
+        for (const le of partnerLedger) {
+            if (le.status === 'confirmed' && le.type === 'withdrawal') {
+                const amt = Number(le.amountDzd) || 0;
+                if (le.partnerKey === 'partner2') p2Withdrawn += amt;
+                else p1Withdrawn += amt;
+            }
+        }
+    }
     const p1Entitled = Math.round((netProfit * p1Share) / 100);
     const p2Entitled = Math.round((netProfit * p2Share) / 100);
     const partners = {
         partner1: { name: p1Name, share: p1Share, entitled: p1Entitled, withdrawn: p1Withdrawn, remaining: p1Entitled - p1Withdrawn },
         partner2: { name: p2Name, share: p2Share, entitled: p2Entitled, withdrawn: p2Withdrawn, remaining: p2Entitled - p2Withdrawn }
     };
+
+    // ديون الموردين (Fournisseurs)
+    let suppliersTotal = 0;
+    let suppliersPaid = 0;
+    for (const sup of suppliers) {
+        suppliersTotal += Number(sup.totalAmount) || 0;
+        suppliersPaid += Number(sup.paidAmount) || 0;
+    }
+    const supplierDebt = {
+        totalAmount: suppliersTotal,
+        paidAmount: suppliersPaid,
+        remainingDebt: Math.max(0, suppliersTotal - suppliersPaid),
+        count: suppliers.length
+    };
+
+    // منحنى المبيعات والأرباح اليومي (آخر 14 يوم)
+    const dailyMap = new Map();
+    for (let i = 13; i >= 0; i--) {
+        const d = new Date(nowMs - i * 86400000).toISOString().slice(0, 10);
+        dailyMap.set(d, { date: d, label: d.slice(5), orders: 0, delivered: 0, revenue: 0, profit: 0 });
+    }
+    for (const o of dhdOrders) {
+        const ns = normalizeDhdStatus(o);
+        const dStr = String(o.created_at || o.updated_at || ns.updatedAt || '').slice(0, 10);
+        if (!dailyMap.has(dStr)) continue;
+        const slot = dailyMap.get(dStr);
+        slot.orders++;
+        if (ns.isDelivered) {
+            slot.delivered++;
+            slot.revenue += ns.amount;
+            let cogs = 0;
+            for (const it of parseOrderItems(o)) {
+                const m = matchInventoryProduct(inventory, it);
+                if (m && Number(m.costPrice) > 0) cogs += Number(m.costPrice) * it.qty;
+            }
+            slot.profit += (ns.amount - ns.deliveryFee - cogs);
+        } else if (ns.isReturn || ns.isCancelled) {
+            slot.profit -= ns.returnFee;
+        }
+    }
+    const dailySeries = Array.from(dailyMap.values());
+
+    // الهدف الشهري
+    const goalTarget = Math.max(1000, Number(settings.monthlyProfitGoal) || 100000);
+    const goalPct = Math.max(0, Math.min(100, Math.round((netProfit / goalTarget) * 100)));
+    const monthlyGoal = { target: goalTarget, current: netProfit, percent: goalPct };
 
     const wilayaStats = Object.values(wilayaStatsMap)
         .map((w) => {
@@ -432,6 +511,92 @@ function computeFinancialSummary({
 
     const productStats = Object.values(productStatsMap).sort((a, b) => (b.sold + b.inDelivery) - (a.sold + a.inDelivery));
 
+    // نظام التنبيهات الذكي 🔔
+    const smartAlerts = [];
+    const maxCpaThresh = Number(settings.maxCampaignCpaAlert) || 1200;
+    const maxRetThresh = Number(settings.maxReturnRateAlert) || 30;
+
+    // 1) منتج راه يخسر
+    for (const p of productStats) {
+        const closedP = (p.sold || 0) + (p.returned || 0);
+        const retPctP = closedP > 0 ? Math.round((p.returned / closedP) * 100) : 0;
+        if (closedP >= 3 && retPctP >= 45) {
+            smartAlerts.push({
+                key: `losing_prod_${p.name}`,
+                severity: 'danger',
+                category: 'منتج راه يخسر',
+                title: `📉 منتج خاسر: ${p.name}`,
+                detail: `نسبة الروتور وصلت ${retPctP}% (${p.returned} روتور من أصل ${closedP} مغلقة). يُنصح بمراجعة الجودة أو السعر.`
+            });
+        }
+    }
+
+    // 2) حملة إعلانية تجاوزت الميزانية / CPA مرتفع
+    for (const c of adReports) {
+        if (c.spend > 0 && (c.netProfit < 0 || (c.realCpa > maxCpaThresh && c.delivered > 0))) {
+            smartAlerts.push({
+                key: `bad_ad_${c._id}`,
+                severity: 'danger',
+                category: 'حملة إعلانية',
+                title: `📣 حملة تجاوزت التكلفة: ${c.name}`,
+                detail: `صرفت ${Math.round(c.spend).toLocaleString()} دج • صافي الربح: ${Math.round(c.netProfit).toLocaleString()} دج • CPA الحقيقي: ${c.realCpa} دج.`
+            });
+        }
+    }
+
+    // 3) ارتفاع نسبة الروتور
+    if (closedCount >= 5 && returnRate >= maxRetThresh) {
+        smartAlerts.push({
+            key: 'high_return_rate',
+            severity: 'danger',
+            category: 'ارتفاع الروتور',
+            title: `🚨 ارتفاع خطير في نسبة الروتور (${returnRate}%)`,
+            detail: `${countReturned + countCancelled} طلبية مرتجعة/ملغاة مقابل ${countDelivered} مسلّمة. راجع تأكيد الطلبيات قبل الإرسال.`
+        });
+    }
+
+    // 4) نقص غير عادي في الستوك
+    for (const item of lowStockItems) {
+        smartAlerts.push({
+            key: `low_stock_${item._id}`,
+            severity: item.quantity <= 0 ? 'danger' : 'warn',
+            category: 'نقص الستوك',
+            title: `🏪 نقص مخزون: ${item.name} (${item.quantity} متبقي)`,
+            detail: item.quantity <= 0 ? 'المنتج نفد تماماً من المحل! أعد التموين فوراً.' : `الكمية أقل من الحد الأدنى (${item.lowStockThreshold || lowStockThreshold}).`
+        });
+    }
+
+    // 5) أموال تأخر تحصيلها من شركة التوصيل (أكثر من 5 أيام)
+    const oldUnpaid = unpaidDhdOrders.filter((u) => {
+        const dt = new Date(u.updatedAt || 0).getTime();
+        return dt > 0 && (nowMs - dt) > 5 * 86400000;
+    });
+    if (remainingDhdNet > 0 && (oldUnpaid.length > 0 || countDeliveredUnpaid >= 5)) {
+        smartAlerts.push({
+            key: 'delayed_dhd_cash',
+            severity: 'warn',
+            category: 'تحصيل DHD',
+            title: `⏳ أموال متأخرة عند DHD (${Math.round(remainingDhdNet).toLocaleString()} دج)`,
+            detail: `${countDeliveredUnpaid} طلبية مسلّمة غير محصّلة (${oldUnpaid.length} منها أقدم من 5 أيام). اطلب التسوية من DHD.`
+        });
+    }
+
+    // 6) طلبيات بقات بلا تأكيد (+12 ساعة)
+    const stalePending = shopifyOrders.filter((o) => {
+        if (o.confirmationStatus !== 'pending_confirmation') return false;
+        const dt = new Date(o.createdAt || 0).getTime();
+        return dt > 0 && (nowMs - dt) > 12 * 3600000;
+    });
+    if (stalePending.length > 0) {
+        smartAlerts.push({
+            key: 'unconfirmed_orders_stale',
+            severity: 'warn',
+            category: 'طلبيات بلا تأكيد',
+            title: `⌛ ${stalePending.length} طلبية بقات بلا تأكيد (+12 ساعة)`,
+            detail: `آخرها: ${stalePending[0].shopifyOrderName || stalePending[0].customerName}. يرجى الاتصال بالزبائن يدوياً أو عبر SMS.`
+        });
+    }
+
     return {
         revenue: {
             delivered: deliveredRevenue,
@@ -444,6 +609,7 @@ function computeFinancialSummary({
             returnFees: totalReturnFees,
             cogs: estimatedCogs,
             operatingExpenses: totalOperatingExpenses,
+            telegramExpensesDzd,
             supplierPurchases: totalSupplierPurchases,
             expensesByCategory,
             unmatchedCostOrders
@@ -508,7 +674,11 @@ function computeFinancialSummary({
         },
         wilayaStats,
         productStats,
-        partners
+        partners,
+        supplierDebt,
+        dailySeries,
+        monthlyGoal,
+        smartAlerts
     };
 }
 

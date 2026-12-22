@@ -19,6 +19,7 @@ const COLLECTIONS = [
     'activity_logs',
     'partner_ledger',
     'product_research',
+    'suppliers',
     'settings'
 ];
 
@@ -185,6 +186,11 @@ async function getSettings(defaults = {}) {
         elevenlabsApiKey: '',
         elevenlabsVoiceId: 'pNInz6obpgDQGcFmaJgB',
         autoVoiceTracking: true,
+        telegramNightlyHour: '23:00',
+        monthlyProfitGoal: 100000,
+        maxCampaignCpaAlert: 1200,
+        maxReturnRateAlert: 30,
+        syncTelegramToFinance: true,
         staffUsers: [],
         ...defaults,
         ...(doc || {})
