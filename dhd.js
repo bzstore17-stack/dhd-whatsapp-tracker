@@ -285,6 +285,34 @@ async function fetchAllDhdOrders(config, maxPages = 50) {
     }
 }
 
+function calculateOrderWeight(order) {
+    if (Number(order?.weight) > 0) return Math.round(Number(order.weight));
+    const items = Array.isArray(order?.items) && order.items.length > 0
+        ? order.items
+        : [{ name: order?.productSummary || '', variant: '', qty: 1 }];
+
+    let totalKg = 0;
+    for (const it of items) {
+        const qty = Math.max(1, Number(it.qty) || 1);
+        const label = `${it.name || ''} ${it.variant || ''} ${it.sku || ''}`.toLowerCase();
+        const isPorteChaussures = /porte[\s-]?chaussure|بورتوشيار|حامل[ةه]?\s*الأحذي[ةه]|خزان[ةه]?\s*أحذي[ةه]|احذي[ةه]/i.test(label);
+        const isRacks = /رفوف|رف\s*عمودي|الرف\s*العمودي|تنظيم|etagere|étagère/i.test(label);
+
+        let unitKg = 0;
+        if (isPorteChaussures) {
+            if (/5|خمس|cinq/.test(label)) unitKg = 40;
+            else if (/3|ثلاث|trois/.test(label)) unitKg = 20;
+            else unitKg = 20;
+        } else if (isRacks) {
+            if (/7|سبع|sept/.test(label)) unitKg = 7;
+            else if (/5|خمس|cinq/.test(label)) unitKg = 5;
+            else unitKg = 5;
+        }
+        totalKg += unitKg * qty;
+    }
+    return totalKg > 0 ? Math.round(totalKg) : null;
+}
+
 // 🚀 إنشاء طلبية جديدة في DHD Express (Ecotrack API)
 async function createDhdOrder(order, config, settings = {}) {
     const token = getApiToken(config);
@@ -310,6 +338,7 @@ async function createDhdOrder(order, config, settings = {}) {
     const remarks = [order.note || ''];
     if (communeFallback && order.commune) remarks.push(`البلدية المطلوبة: ${order.commune}`);
 
+    const poids = calculateOrderWeight(order);
     const payload = {
         reference: String(order.reference || order.shopifyOrderName || order._id || '').slice(0, 50),
         nom_client: String(order.customerName || 'زبون').trim().slice(0, 250),
@@ -323,6 +352,7 @@ async function createDhdOrder(order, config, settings = {}) {
         stop_desk: order.stopDesk ? 1 : 0,
         boutique: String(settings.boutiqueName || 'BZ STORE').slice(0, 80)
     };
+    if (poids) payload.poids = poids;
     if (phone2) payload.telephone_2 = phone2;
     const remStr = remarks.filter(Boolean).join(' | ').trim();
     if (remStr) payload.remarque = remStr.slice(0, 250);
@@ -498,6 +528,7 @@ module.exports = {
     cleanLocalPhone,
     fetchAllDhdOrders,
     createDhdOrder,
+    calculateOrderWeight,
     normalizeDhdStatus,
     getLastMetaLoadAt: () => lastMetaLoadAt
 };
