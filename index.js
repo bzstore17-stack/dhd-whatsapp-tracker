@@ -668,24 +668,38 @@ async function runAutoFollowUpCycle() {
         if (!baseTs || (now - baseTs) < delayMs) continue;
         const waId = formatWhatsAppNumber(o.phone);
         if (!waId) continue;
+        if (!o.confirmToken) {
+            o.confirmToken = crypto.randomBytes(8).toString('hex');
+        }
+        const confirmUrl = `${getPublicBaseUrl()}/confirm/${o.confirmToken}`;
         const reminderMsg =
 `مرحباً *${o.customerName}* 👋
 
 تذكير لطيف بخصوص طلبيتك رقم *${o.shopifyOrderName || o.reference}* من متجر *${getStoreName()}* (${(o.items || []).map((i) => i.name).join('، ')} — *${Math.round(Number(o.totalAmount) || 0).toLocaleString()} دج*).
 
-مازال ما وصلناش تأكيدك، إذا مازلت مهتم أرسل رقم *1* أو كلمة *نعم* باش نبعثوهالك مع DHD Express! 💚
-_(وإذا حاب تلغيها أرسل كلمة *إلغاء*)_`;
+مازال ما وصلناش تأكيدك، اضغط لتأكيد الطلبية وإرسالها مباشرة:
+👉 ${confirmUrl}
+أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب! 💚`;
         try {
-            await sendWhatsAppMessage(waId, reminderMsg);
+            if (!o.noWhatsApp) {
+                await sendWhatsAppMessage(waId, reminderMsg).catch(() => {});
+            }
+            const smsMsg = `${getStoreName()}: مرحباً ${o.customerName}، مازال ما أكدتش طلبيتك ${o.shopifyOrderName || o.reference} (${Math.round(Number(o.totalAmount) || 0)} دج). اضغط للتأكيد المباشر: ${confirmUrl}`;
+            const smsRes = await sendCustomerSMS(o.phone, smsMsg);
+
             o.followUpSentAt = new Date().toISOString();
+            if (smsRes.ok) o.smsSent = true;
             o.confirmAttempts = (Number(o.confirmAttempts) || 0) + 1;
             o.updatedAt = o.followUpSentAt;
-            o.history = [...(o.history || []), { at: o.followUpSentAt, event: 'تم إرسال تذكير تلقائي للطلبية المعلقة' }];
+            o.history = [
+                ...(o.history || []),
+                { at: o.followUpSentAt, event: smsRes.ok ? 'تذكير تلقائي بالواتساب + SMS لعدم الرد' : 'تم إرسال تذكير تلقائي بالواتساب' }
+            ];
             await db.upsert('shopify_orders', o);
             sent++;
         } catch (e) {}
     }
-    if (sent > 0) console.log(`⏰ ✅ تم إرسال ${sent} تذكير تلقائي لطلبيات معلّقة`);
+    if (sent > 0) console.log(`⏰ ✅ تم إرسال ${sent} تذكير تلقائي (واتساب + SMS) لطلبيات معلّقة`);
     return sent;
 }
 
