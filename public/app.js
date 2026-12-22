@@ -693,6 +693,7 @@ function renderOrders() {
         acts.push(`<button class="btn btn-sm btn-info" onclick="openWaChatModal('${oid}')" title="محادثة واتساب">💬 محادثة</button>`);
         acts.push(`<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل">✏️</button>`);
         acts.push(`<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`);
+        acts.push(`<button class="btn btn-sm btn-danger" onclick="shopifyAction('${oid}','delete')" title="حذف الطلبية">🗑️</button>`);
         return `<tr>
           <td><b>${esc(o.shopifyOrderName || o.reference)}</b></td>
           <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div></td>

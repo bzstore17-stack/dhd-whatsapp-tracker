@@ -1390,9 +1390,18 @@ const server = http.createServer(async (req, res) => {
             const id = decodeURIComponent(shMatch[1]);
             const action = shMatch[2];
             if (action === 'delete') {
+                const order = await db.get('shopify_orders', id);
                 await db.remove('shopify_orders', id);
-                await logActivity(actor, 'حذف طلبية', id);
-                return sendJson(res, 200, { ok: true, message: '🗑️ تم حذف الطلبية' });
+                if (order && order.dhdTracking) {
+                    cachedOrders = cachedOrders.filter((c) => String(c.tracking || '').trim() !== String(order.dhdTracking).trim());
+                }
+                const label = order?.shopifyOrderName || order?.reference || id;
+                const details = `${order?.customerName || ''}${order?.dhdTracking ? ` | ${order.dhdTracking}` : ''}`.trim();
+                await logActivity(actor, `حذف طلبية: ${label}`, details);
+                await sendAdminAlert(
+                    `🗑️ *تنبيه حذف طلبية من السيستيم*\n\n👤 *بواسطة:* ${actor}\n🛒 الطلبية: *${label}*${order?.dhdTracking ? `\n📦 التتبع: *${order.dhdTracking}*` : ''}\n👥 الزبون: *${order?.customerName || '-'}*`
+                ).catch(() => {});
+                return sendJson(res, 200, { ok: true, deletedBy: actor, message: `🗑️ تم حذف الطلبية بواسطة ${actor}` });
             }
             const order = await db.get('shopify_orders', id);
             if (!order) return sendJson(res, 404, { error: 'الطلبية غير موجودة' });
@@ -2742,11 +2751,49 @@ async function notifyCustomerBoth(phone, waText, smsText, voiceText = '') {
 // ✅ فحص كل طلبيات DHD وإرسال إشعارات المراحل الجديدة (واتساب + SMS في نفس الوقت)
 async function checkAndNotifyOrders() {
     console.log(`[${new Date().toLocaleTimeString()}] 🔍 جاري فحص الطلبيات من DHD Express...`);
+    const previousCachedOrders = Array.isArray(cachedOrders) ? cachedOrders : [];
     const orders = await dhd.fetchAllDhdOrders(config);
     if (!orders) return;
 
     cachedOrders = orders;
     console.log(`📦 إجمالي الطلبيات: ${cachedOrders.length}`);
+
+    // مطابقة تلقائية: إذا حُذفت طلبية من DHD تُحذف أوتوماتيكياً من الطلبيات المؤكدة في السيستيم
+    if (orders.length > 0) {
+        const dhdTrackingSet = new Set();
+        for (const o of orders) {
+            const tr = String(o.tracking || '').trim();
+            const ref = String(o.reference || '').trim();
+            if (tr) dhdTrackingSet.add(tr);
+            if (ref) dhdTrackingSet.add(ref);
+        }
+        try {
+            const shOrders = await db.list('shopify_orders');
+            const removedTrackings = new Set();
+            for (const so of shOrders) {
+                if (so.confirmationStatus !== 'sent_to_dhd' || !so.dhdTracking) continue;
+                const tr = String(so.dhdTracking).trim();
+                if (dhdTrackingSet.has(tr)) continue;
+                const sentAgeMs = Date.now() - new Date(so.dhdSentAt || so.updatedAt || so.createdAt || 0).getTime();
+                if (!Number.isFinite(sentAgeMs) || sentAgeMs < 120000) continue;
+
+                await db.remove('shopify_orders', so._id);
+                removedTrackings.add(tr);
+                const label = so.shopifyOrderName || so.reference || tr;
+                await logActivity('مزامنة DHD (حذف تلقائي)', `تم حذف الطلبية من DHD وإزالتها تلقائياً: ${label}`, `${so.customerName || ''} | ${tr}`);
+                sendAdminAlert(
+                    `🗑️ *تنبيه مزامنة DHD: حذف تلقائي*\n\nتم حذف الطلبية *${label}* (${tr}) من حساب DHD Express، وتمت إزالتها تلقائياً من الطلبيات المؤكدة في السيستيم.\n👤 الزبون: *${so.customerName || '-'}*`
+                ).catch(() => {});
+            }
+            for (const prev of previousCachedOrders) {
+                const pt = String(prev.tracking || '').trim();
+                if (!pt || dhdTrackingSet.has(pt) || removedTrackings.has(pt)) continue;
+                await logActivity('مزامنة DHD (حذف تلقائي)', `رصد حذف طلبية من DHD: ${pt}`, String(prev.client || prev.nom_client || ''));
+            }
+        } catch (syncErr) {
+            console.error('⚠️ خطأ أثناء مطابقة الحذف التلقائي مع DHD:', syncErr.message);
+        }
+    }
 
     if (!isConnected) return;
 
