@@ -23,7 +23,11 @@
     <form id="loginForm" class="login-card">
       <div class="brand-mark" style="margin:0 auto;width:58px;height:58px;font-size:22px;">BZ</div>
       <h2 style="margin:0">تسجيل الدخول — BZ STORE</h2>
-      <p class="text-muted" style="margin:0;font-size:13px">أدخل كلمة سر لوحة التحكم للمتابعة</p>
+      <p class="text-muted" style="margin:0;font-size:13px">اختر حسابك وأدخل كلمة سر لوحة التحكم للمتابعة</p>
+      <select id="loginActorName" class="input">
+        <option value="زينو بوزكري">زينو بوزكري (الأدمن — 0772744137)</option>
+        <option value="مصطفى إبراهيمي">مصطفى إبراهيمي (الشريك — 0666473014)</option>
+      </select>
       <input id="loginPassword" type="password" class="input" placeholder="كلمة السر / PIN" required autocomplete="current-password">
       <button type="submit" class="btn btn-primary" style="width:100%">دخول</button>
       <div id="loginError" class="text-red" style="font-size:13px"></div>
@@ -49,6 +53,14 @@
         <button class="nav-btn" data-view="agents"><span class="nav-icon">🤖</span> الموظفين الذكيين</button>
         <button class="nav-btn" data-view="settings"><span class="nav-icon">⚙️</span> الربط والإعدادات</button>
       </nav>
+
+      <div class="sidebar-status" style="margin-bottom:8px">
+        <label style="font-size:11px;color:var(--muted);display:block;margin-bottom:4px">👤 المسؤول الحالي عن التأكيد:</label>
+        <select id="activeOperatorSelect" class="input" style="padding:5px 8px;font-size:12px" onchange="setActiveActorName(this.value)">
+          <option value="زينو بوزكري">زينو بوزكري (0772744137)</option>
+          <option value="مصطفى إبراهيمي">مصطفى إبراهيمي (0666473014)</option>
+        </select>
+      </div>
 
       <div class="sidebar-status" id="sidebarStatus">
         <div class="status-row"><span><i id="stWaDot" class="dot"></i> واتساب</span><b id="stWaTxt">...</b></div>

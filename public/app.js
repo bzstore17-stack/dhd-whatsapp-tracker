@@ -188,9 +188,27 @@ function toast(msg, isError = false) {
   setTimeout(() => el.remove(), 3800);
 }
 
+function getActiveActorName() {
+  return localStorage.getItem('bz_actor_name') || state.dashboard?.settings?.partner1Name || 'زينو بوزكري';
+}
+
+function setActiveActorName(name) {
+  const clean = String(name || '').trim() || 'زينو بوزكري';
+  localStorage.setItem('bz_actor_name', clean);
+  const sel = document.getElementById('activeOperatorSelect');
+  if (sel) sel.value = clean;
+  const loginSel = document.getElementById('loginActorName');
+  if (loginSel) loginSel.value = clean;
+  toast(`👤 تم التبديل إلى: ${clean}`);
+}
+
 async function api(url, opts = {}) {
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Actor-Name': encodeURIComponent(getActiveActorName()),
+      ...(opts.headers || {})
+    },
     ...opts
   });
   if (res.status === 401) {
@@ -453,6 +471,7 @@ function renderOrders() {
             <span class="badge ${cls}">${lbl}</span>
             <button class="btn btn-sm" style="padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')">✏️</button>
           </div>
+          ${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ أكدها: ${esc(o.confirmedBy)}</span></div>` : ''}
           <div style="margin-top:6px;display:flex;gap:4px;align-items:center">
             <input class="input" style="padding:3px 6px;font-size:11px;min-width:110px" list="schedulePresetsList" value="${esc(schedText)}" placeholder="توصيل اليوم / حر..." onchange="updateOrderField('${oid}', { deliverySchedule: this.value })">
           </div>
@@ -514,7 +533,7 @@ function renderOrders() {
           <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)}</div></td>
           <td>${itemsStr}<div><b>${fmtMoney(o.totalAmount)}</b></div></td>
           <td>${sched ? `<span class="badge badge-purple">${esc(sched)}</span>` : '<span class="text-muted">—</span>'}</td>
-          <td><span class="badge ${pCls}">${pLbl}</span></td>
+          <td><span class="badge ${pCls}">${pLbl}</span>${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ ${esc(o.confirmedBy)}</span></div>` : ''}</td>
           <td>
             <div class="actions-cell">
               <button class="btn btn-sm ${eff === 'contacted' ? 'btn-warn' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'contacted' })">📞 تم الاتصال</button>
@@ -807,10 +826,30 @@ function renderSettingsAndBlacklist() {
   document.getElementById('setAutoDhd').checked = Boolean(st.autoSendToDhdOnConfirm);
   document.getElementById('setAutoFollowUp').checked = st.autoFollowUp !== false;
   document.getElementById('setFollowUpDelay').value = st.followUpDelayMinutes ?? 120;
-  document.getElementById('setPartner1Name').value = st.partner1Name || 'الشريك 1 (الأدمن الرئيسي)';
+  document.getElementById('setPartner1Name').value = st.partner1Name || 'زينو بوزكري';
   document.getElementById('setPartner1Share').value = st.partner1Share ?? 50;
-  document.getElementById('setPartner2Name').value = st.partner2Name || 'الشريك 2';
+  document.getElementById('setPartner2Name').value = st.partner2Name || 'مصطفى إبراهيمي';
   document.getElementById('setPartner2Share').value = st.partner2Share ?? 50;
+
+  const opSel = document.getElementById('activeOperatorSelect');
+  const loginOpSel = document.getElementById('loginActorName');
+  const p1 = st.partner1Name || 'زينو بوزكري';
+  const p2 = st.partner2Name || 'مصطفى إبراهيمي';
+  const p1Phone = (st.adminPhones || [])[0] || '0772744137';
+  const p2Phone = (st.adminPhones || [])[1] || '0666473014';
+  [opSel, loginOpSel].forEach((sel) => {
+    if (!sel) return;
+    const saved = localStorage.getItem('bz_actor_name') || p1;
+    sel.options[0].value = p1;
+    sel.options[0].textContent = `${p1} (${p1Phone})`;
+    sel.options[1].value = p2;
+    sel.options[1].textContent = `${p2} (${p2Phone})`;
+    if (state.dashboard?.userRole === 'confirm_only' && state.dashboard?.userName) {
+      sel.value = state.dashboard.userName;
+    } else {
+      sel.value = [p1, p2].includes(saved) ? saved : p1;
+    }
+  });
   document.getElementById('setMetaAccountId').value = st.metaAdAccountId || '';
   document.getElementById('setMetaRate').value = st.metaCurrencyRate ?? 245;
   if (document.getElementById('setGoogleSheetUrl')) {
@@ -1418,11 +1457,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     const errEl = document.getElementById('loginError');
     errEl.textContent = '';
+    const chosenActor = document.getElementById('loginActorName')?.value || 'زينو بوزكري';
+    localStorage.setItem('bz_actor_name', chosenActor);
     try {
-      await api('/api/login', {
+      const loginRes = await api('/api/login', {
         method: 'POST',
-        body: JSON.stringify({ password: document.getElementById('loginPassword').value })
+        body: JSON.stringify({ password: document.getElementById('loginPassword').value, actorName: chosenActor })
       });
+      if (loginRes.role === 'confirm_only' && loginRes.name) {
+        localStorage.setItem('bz_actor_name', loginRes.name);
+      }
       document.getElementById('loginScreen').style.display = 'none';
       await loadWilayas();
       await loadDashboard();

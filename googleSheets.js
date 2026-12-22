@@ -34,6 +34,7 @@ function formatOrderRow(o) {
         scheduleNote: String(o.deliverySchedule || o.customStatusNote || ''),
         dhdTracking: String(o.dhdTracking || ''),
         trackingStatus: trackLabels[o.trackingStatus] || (o.confirmationStatus === 'sent_to_dhd' ? 'قيد التوصيل' : '-'),
+        confirmedBy: String(o.confirmedBy || ''),
         note: String(o.note || o.dhdError || '')
     };
 }
@@ -141,11 +142,11 @@ function getOrCreateSheet(ss, name, headers, color) {
 }
 
 function orderToArr(o) {
-  return [o.id, o.orderRef, o.createdAt, o.customerName, o.phone, o.wilaya, o.commune, o.deliveryType, o.products, o.qty, o.totalAmount, o.confirmationStatus, o.scheduleNote, o.dhdTracking, o.trackingStatus, o.note];
+  return [o.id, o.orderRef, o.createdAt, o.customerName, o.phone, o.wilaya, o.commune, o.deliveryType, o.products, o.qty, o.totalAmount, o.confirmationStatus, o.confirmedBy || '', o.scheduleNote, o.dhdTracking, o.trackingStatus, o.note];
 }
 
 function upsertOrderRow(ss, o) {
-  var headers = ['المعرف', 'رقم الطلب', 'التاريخ', 'الزبون', 'الهاتف', 'الولاية', 'البلدية', 'التوصيل', 'المنتجات', 'الكمية', 'المبلغ (دج)', 'حالة التأكيد', 'الجدولة/الحالة الحرة', 'تتبع DHD', 'حالة التتبع', 'ملاحظات'];
+  var headers = ['المعرف', 'رقم الطلب', 'التاريخ', 'الزبون', 'الهاتف', 'الولاية', 'البلدية', 'التوصيل', 'المنتجات', 'الكمية', 'المبلغ (دج)', 'حالة التأكيد', 'أكدها', 'الجدولة/الحالة الحرة', 'تتبع DHD', 'حالة التتبع', 'ملاحظات'];
   var sheet = getOrCreateSheet(ss, '🛒 طلبيات التأكيد', headers, '#0f172a');
   var vals = sheet.getDataRange().getValues();
   var rowIdx = -1;
@@ -158,7 +159,7 @@ function upsertOrderRow(ss, o) {
 }
 
 function syncOrdersSheet(ss, orders) {
-  var headers = ['المعرف', 'رقم الطلب', 'التاريخ', 'الزبون', 'الهاتف', 'الولاية', 'البلدية', 'التوصيل', 'المنتجات', 'الكمية', 'المبلغ (دج)', 'حالة التأكيد', 'الجدولة/الحالة الحرة', 'تتبع DHD', 'حالة التتبع', 'ملاحظات'];
+  var headers = ['المعرف', 'رقم الطلب', 'التاريخ', 'الزبون', 'الهاتف', 'الولاية', 'البلدية', 'التوصيل', 'المنتجات', 'الكمية', 'المبلغ (دج)', 'حالة التأكيد', 'أكدها', 'الجدولة/الحالة الحرة', 'تتبع DHD', 'حالة التتبع', 'ملاحظات'];
   var sheet = getOrCreateSheet(ss, '🛒 طلبيات التأكيد', headers, '#0f172a');
   sheet.clearContents();
   sheet.appendRow(headers);

@@ -237,7 +237,7 @@ async function dispatchOrderToDhd(order) {
 
         // تنبيه الأدمن
         await sendToAdmins(
-            `✅ *طلبية مؤكدة ومسجلة في DHD!*\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n📦 تتبع DHD: *${result.tracking}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*`
+            `✅ *طلبية مؤكدة ومسجلة في DHD!*\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n📦 تتبع DHD: *${result.tracking}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*${order.confirmedBy ? `\n✍️ *أكّدها:* ${order.confirmedBy}` : ''}`
         ).catch(() => {});
 
         return { ok: true, tracking: result.tracking };
@@ -430,9 +430,31 @@ function parseCookies(req) {
     return out;
 }
 
+function getAdminNameByPhone(phoneNorm) {
+    const admins = getAdminPhones().map((p) => db.normalizePhoneDigits(p)).filter(Boolean);
+    const p1 = appSettings.partner1Name || 'زينو بوزكري';
+    const p2 = appSettings.partner2Name || 'مصطفى إبراهيمي';
+    if (admins[0] && phoneNorm === admins[0]) return p1;
+    if (admins[1] && phoneNorm === admins[1]) return p2;
+    if (phoneNorm === '213772744137') return p1;
+    if (phoneNorm === '213666473014') return p2;
+    return p1;
+}
+
+function getActorName(req, sessionUser) {
+    const rawHeader = req?.headers?.['x-actor-name'];
+    if (rawHeader) {
+        try {
+            const decoded = decodeURIComponent(String(rawHeader)).trim();
+            if (decoded) return decoded;
+        } catch (e) {}
+    }
+    return sessionUser?.name || appSettings.partner1Name || 'زينو بوزكري';
+}
+
 function getSessionUser(req) {
     const pw = getDashboardPassword();
-    if (!pw) return { role: 'admin', name: 'الأدمن' };
+    if (!pw) return { role: 'admin', name: appSettings.partner1Name || 'زينو بوزكري' };
     const cookies = parseCookies(req);
     const token = cookies.bz_session || '';
     if (!token) return null;
@@ -445,7 +467,7 @@ function getSessionUser(req) {
             try {
                 const a = Buffer.from(token, 'utf8');
                 const b = Buffer.from(expected, 'utf8');
-                if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { role: 'admin', name: 'الأدمن' };
+                if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { role: 'admin', name: appSettings.partner1Name || 'زينو بوزكري' };
             } catch (e) {}
         } else if (role === 'confirm_only' || role === 'staff') {
             const staff = (appSettings.staffUsers || []).find((u) => u._id === userId);
@@ -465,7 +487,7 @@ function getSessionUser(req) {
     try {
         const a = Buffer.from(token, 'utf8');
         const b = Buffer.from(legacy, 'utf8');
-        if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { role: 'admin', name: 'الأدمن' };
+        if (a.length === b.length && crypto.timingSafeEqual(a, b)) return { role: 'admin', name: appSettings.partner1Name || 'زينو بوزكري' };
     } catch (e) {}
     return null;
 }
@@ -653,9 +675,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         autoSendToDhdOnConfirm: Boolean(appSettings.autoSendToDhdOnConfirm),
         autoFollowUp: appSettings.autoFollowUp !== false,
         followUpDelayMinutes: appSettings.followUpDelayMinutes ?? 120,
-        partner1Name: appSettings.partner1Name || 'الشريك 1 (الأدمن الرئيسي)',
+        partner1Name: appSettings.partner1Name || 'زينو بوزكري',
         partner1Share: appSettings.partner1Share ?? 50,
-        partner2Name: appSettings.partner2Name || 'الشريك 2',
+        partner2Name: appSettings.partner2Name || 'مصطفى إبراهيمي',
         partner2Share: appSettings.partner2Share ?? 50,
         metaAdAccountId: appSettings.metaAdAccountId || '',
         metaCurrencyRate: appSettings.metaCurrencyRate ?? 245,
@@ -928,6 +950,7 @@ const server = http.createServer(async (req, res) => {
                 return sendJson(res, 200, { ok: true, tracking: order.dhdTracking, alreadyConfirmed: true });
             }
             order.confirmationStatus = 'confirmed';
+            order.confirmedBy = 'الزبون (زر التأكيد)';
             order.updatedAt = new Date().toISOString();
             order.history = [...(order.history || []), { at: order.updatedAt, event: 'أكد الزبون الطلبية بالضغط على الزر الأخضر' }];
             await db.upsert('shopify_orders', order);
@@ -1108,6 +1131,7 @@ const server = http.createServer(async (req, res) => {
 
         // إجراءات جماعية على طلبيات شوبيفاي (Bulk Send DHD / Cancel)
         if (pathname === '/api/shopify-orders/bulk-dhd' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
             const raw = await readRawBody(req);
             const { ids } = JSON.parse(raw.toString('utf8') || '{}');
             const list = Array.isArray(ids) ? ids : [];
@@ -1117,18 +1141,21 @@ const server = http.createServer(async (req, res) => {
                 const order = await db.get('shopify_orders', id);
                 if (!order || order.confirmationStatus === 'sent_to_dhd') continue;
                 order.confirmationStatus = 'confirmed';
+                order.confirmedBy = actor;
+                order.lastUpdatedBy = actor;
                 order.updatedAt = new Date().toISOString();
-                order.history = [...(order.history || []), { at: order.updatedAt, event: 'تأكيد جماعي وإرسال إلى DHD' }];
+                order.history = [...(order.history || []), { at: order.updatedAt, event: `تأكيد جماعي وإرسال إلى DHD (${actor})` }];
                 await db.upsert('shopify_orders', order);
                 const r = await dispatchOrderToDhd(order);
                 if (r.ok) okCount++;
                 else failCount++;
             }
-            await logActivity('الفريق', 'إرسال جماعي إلى DHD', `نجح: ${okCount} | فشل: ${failCount}`);
-            return sendJson(res, 200, { ok: true, okCount, failCount, message: `🚚 تم إرسال ${okCount} طلبية لـ DHD${failCount > 0 ? ` (تعذر ${failCount})` : ''}` });
+            await logActivity(actor, 'إرسال جماعي إلى DHD', `نجح: ${okCount} | فشل: ${failCount}`);
+            return sendJson(res, 200, { ok: true, okCount, failCount, message: `🚚 تم إرسال ${okCount} طلبية لـ DHD بواسطة ${actor}${failCount > 0 ? ` (تعذر ${failCount})` : ''}` });
         }
 
         if (pathname === '/api/shopify-orders/bulk-cancel' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
             const raw = await readRawBody(req);
             const { ids } = JSON.parse(raw.toString('utf8') || '{}');
             const list = Array.isArray(ids) ? ids : [];
@@ -1137,12 +1164,13 @@ const server = http.createServer(async (req, res) => {
                 const order = await db.get('shopify_orders', id);
                 if (!order) continue;
                 order.confirmationStatus = 'cancelled';
+                order.lastUpdatedBy = actor;
                 order.updatedAt = new Date().toISOString();
-                order.history = [...(order.history || []), { at: order.updatedAt, event: 'إلغاء جماعي من لوحة التحكم' }];
+                order.history = [...(order.history || []), { at: order.updatedAt, event: `إلغاء جماعي من لوحة التحكم (${actor})` }];
                 await db.upsert('shopify_orders', order);
                 count++;
             }
-            await logActivity('الفريق', 'إلغاء جماعي للطلبيات', `عدد الطلبيات: ${count}`);
+            await logActivity(actor, 'إلغاء جماعي للطلبيات', `عدد الطلبيات: ${count}`);
             return sendJson(res, 200, { ok: true, count, message: `❌ تم إلغاء ${count} طلبية` });
         }
 
@@ -1197,8 +1225,12 @@ const server = http.createServer(async (req, res) => {
             if (b.customStatusNote !== undefined) {
                 order.customStatusNote = String(b.customStatusNote || '').trim();
             }
+            const actor = getActorName(req, sessionUser);
             if (b.confirmationStatus !== undefined && b.confirmationStatus !== order.confirmationStatus) {
                 order.confirmationStatus = String(b.confirmationStatus).trim();
+                if (order.confirmationStatus === 'confirmed' || order.confirmationStatus === 'sent_to_dhd') {
+                    order.confirmedBy = actor;
+                }
                 const statusLabels = {
                     pending_confirmation: 'بانتظار التأكيد',
                     confirmed: 'مؤكدة',
@@ -1222,10 +1254,11 @@ const server = http.createServer(async (req, res) => {
                 events.push(`تحديث التتبع: ${trackLabels[order.trackingStatus] || order.trackingStatus}`);
             }
 
+            order.lastUpdatedBy = actor;
             order.updatedAt = new Date().toISOString();
             if (events.length > 0) {
-                order.history = [...(order.history || []), { at: order.updatedAt, event: events.join(' • ') }];
-                await logActivity('الفريق', `تعديل طلبية ${order.shopifyOrderName || order.reference}`, events.join(' • '));
+                order.history = [...(order.history || []), { at: order.updatedAt, event: `${events.join(' • ')} (${actor})` }];
+                await logActivity(actor, `تعديل طلبية ${order.shopifyOrderName || order.reference}`, events.join(' • '));
             }
             await db.upsert('shopify_orders', order);
             googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
@@ -1235,10 +1268,12 @@ const server = http.createServer(async (req, res) => {
         // إجراءات طلبيات شوبيفاي
         const shMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)\/(confirm|send-dhd|resend|cancel|delete|no_answer|phone_off)$/);
         if (shMatch && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
             const id = decodeURIComponent(shMatch[1]);
             const action = shMatch[2];
             if (action === 'delete') {
                 await db.remove('shopify_orders', id);
+                await logActivity(actor, 'حذف طلبية', id);
                 return sendJson(res, 200, { ok: true, message: '🗑️ تم حذف الطلبية' });
             }
             const order = await db.get('shopify_orders', id);
@@ -1251,23 +1286,28 @@ const server = http.createServer(async (req, res) => {
                     : sendJson(res, 400, { error: r.error });
             }
             if (action === 'cancel' || action === 'no_answer' || action === 'phone_off') {
-                order.confirmationStatus = action;
+                order.confirmationStatus = action === 'cancel' ? 'cancelled' : action;
+                order.lastUpdatedBy = actor;
                 order.updatedAt = new Date().toISOString();
                 const lbl = action === 'cancel' ? 'تم إلغاء الطلبية' : (action === 'no_answer' ? 'تحديث الحالة: لم يرد' : 'تحديث الحالة: الهاتف مغلق');
-                if (action === 'cancel') order.confirmationStatus = 'cancelled';
-                order.history = [...(order.history || []), { at: order.updatedAt, event: `${lbl} (من لوحة التحكم)` }];
+                order.history = [...(order.history || []), { at: order.updatedAt, event: `${lbl} (${actor})` }];
                 await db.upsert('shopify_orders', order);
-                return sendJson(res, 200, { ok: true, message: `✅ ${lbl}` });
+                await logActivity(actor, `${lbl} — ${order.shopifyOrderName || order.reference}`, order.customerName);
+                googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
+                return sendJson(res, 200, { ok: true, message: `✅ ${lbl} (${actor})` });
             }
             if (action === 'confirm' || action === 'send-dhd') {
                 order.confirmationStatus = 'confirmed';
+                order.confirmedBy = actor;
+                order.lastUpdatedBy = actor;
                 order.updatedAt = new Date().toISOString();
-                order.history = [...(order.history || []), { at: new Date().toISOString(), event: 'تأكيد من لوحة التحكم وإرسال إلى DHD' }];
+                order.history = [...(order.history || []), { at: order.updatedAt, event: `تأكيد من لوحة التحكم وإرسال إلى DHD (${actor})` }];
                 await db.upsert('shopify_orders', order);
+                await logActivity(actor, `تأكيد طلبية ${order.shopifyOrderName || order.reference}`, order.customerName);
                 const dhdRes = await dispatchOrderToDhd(order);
                 return dhdRes.ok
-                    ? sendJson(res, 200, { ok: true, tracking: dhdRes.tracking, message: `🚚 تم التأكيد والتسجيل في DHD: ${dhdRes.tracking}` })
-                    : sendJson(res, 200, { ok: false, message: `⚠️ تأكدت الطلبية لكن تعذر إرسالها لـ DHD: ${dhdRes.error}` });
+                    ? sendJson(res, 200, { ok: true, tracking: dhdRes.tracking, confirmedBy: actor, message: `🚚 تم التأكيد بواسطة ${actor} والتسجيل في DHD: ${dhdRes.tracking}` })
+                    : sendJson(res, 200, { ok: false, message: `⚠️ تأكدت الطلبية بواسطة ${actor} لكن تعذر إرسالها لـ DHD: ${dhdRes.error}` });
             }
         }
 
@@ -1922,6 +1962,34 @@ async function startWhatsApp() {
                     continue;
                 }
 
+                // ✅ تأكيد طلبية من الأدمن/الشريك عبر واتساب (مثال: تأكيد #1683)
+                if (isAdmin && /^(تأكيد|تاكيد|ok|confirm)\s+#?[\w-]+$/i.test(rawText.trim())) {
+                    const qRef = rawText.trim().split(/\s+/)[1].replace(/^#/, '').toLowerCase();
+                    const adminActor = getAdminNameByPhone(senderNorm);
+                    const shOrders = await db.list('shopify_orders');
+                    const target = shOrders.find((o) =>
+                        String(o.shopifyOrderName || '').replace(/^#/, '').toLowerCase() === qRef ||
+                        String(o.reference || '').toLowerCase().includes(qRef)
+                    );
+                    if (target) {
+                        target.confirmationStatus = 'confirmed';
+                        target.confirmedBy = adminActor;
+                        target.lastUpdatedBy = adminActor;
+                        target.updatedAt = new Date().toISOString();
+                        target.history = [...(target.history || []), { at: target.updatedAt, event: `أكدها ${adminActor} عبر الواتساب` }];
+                        await db.upsert('shopify_orders', target);
+                        await logActivity(adminActor, `تأكيد طلبية ${target.shopifyOrderName || target.reference} عبر واتساب`, target.customerName);
+                        const dhdRes = await dispatchOrderToDhd(target);
+                        await sendWhatsAppMessage(
+                            from,
+                            dhdRes.ok
+                                ? `✅ تم تأكيد الطلبية *${target.shopifyOrderName}* باسم *${adminActor}* وإرسالها لـ DHD: *${dhdRes.tracking}*`
+                                : `✅ تم تأكيد الطلبية *${target.shopifyOrderName}* باسم *${adminActor}* (تعذر DHD: ${dhdRes.error})`
+                        );
+                        continue;
+                    }
+                }
+
                 // 🔍 بحث سريع للأدمن برقم التتبع أو الهاتف
                 if (isAdmin && cachedOrders.length > 0) {
                     const cleanQuery = text.replace(/\s+/g, '');
@@ -1969,6 +2037,7 @@ async function startWhatsApp() {
                                 pendingOrder.note = [pendingOrder.note, decision.note].filter(Boolean).join(' | ');
                             }
                             pendingOrder.confirmationStatus = 'confirmed';
+                            pendingOrder.confirmedBy = 'الزبون (واتساب)';
                             pendingOrder.updatedAt = new Date().toISOString();
                             pendingOrder.history = [...(pendingOrder.history || []), { at: new Date().toISOString(), event: `أكد الزبون الطلبية عبر الواتساب: "${rawText.slice(0, 60)}"` }];
                             await db.upsert('shopify_orders', pendingOrder);
