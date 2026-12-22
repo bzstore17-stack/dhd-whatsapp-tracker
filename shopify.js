@@ -282,12 +282,26 @@ async function fetchShopifyDraftOrders(settings = {}) {
     return Array.isArray(res.data?.draft_orders) ? res.data.draft_orders : [];
 }
 
+function buildSmsConfirmationText(order, storeName = 'BZ STORE', confirmUrl = '') {
+    const itemsTxt = (order.items || [])
+        .map((i) => `${i.name}${i.variant ? ` (${i.variant})` : ''} x${i.qty}`)
+        .join(', ') || 'طلبية';
+    const combinedNames = (order.items || []).map((i) => `${i.name} ${i.variant || ''}`).join(' ').toLowerCase();
+    const isFree = Boolean(order.freeDelivery) || /porte[\s-]?chaussure|حامل[ةه]?\s*الأحذي[ةه]|خزان[ةه]?\s*أحذي[ةه]|احذي[ةه]/i.test(combinedNames);
+    const deliveryTxt = isFree
+        ? 'التوصيل: مجاني لجميع الولايات'
+        : `التوصيل: غير مجاني (حسب الولاية: ${order.wilaya || ''})`;
+    const priceTxt = `${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج`;
+    return `${storeName}: مرحباً ${order.customerName}، طلبيتك ${order.shopifyOrderName || order.reference} (${itemsTxt}) - السعر: ${priceTxt} - ${deliveryTxt}. لتأكيد الطلبية اضغط: ${confirmUrl}`;
+}
+
 module.exports = {
     verifyShopifyHmac,
     parseShopifyOrder,
     parseShopifyDraftOrder,
     buildConfirmationMessage,
     buildSecondConfirmButtonMessage,
+    buildSmsConfirmationText,
     buildDraftRecoveryMessage,
     fetchShopifyDraftOrders
 };

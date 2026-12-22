@@ -14,7 +14,7 @@ const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
-const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
+const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationText, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
 // 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
@@ -219,8 +219,7 @@ async function sendOrderConfirmationWhatsApp(order) {
     }
 
     if (!hasWhatsApp) {
-        const itemsTxt = (order.items || []).map((i) => `${i.name} x${i.qty}`).join(', ');
-        const smsText = `${getStoreName()}: مرحباً ${order.customerName}، استلمنا طلبيتك ${order.shopifyOrderName || order.reference} (${itemsTxt}) بمبلغ ${Math.round(Number(order.totalAmount) || 0)} دج. لتأكيد الطلبية اضغط: ${confirmUrl}`;
+        const smsText = buildSmsConfirmationText(order, getStoreName(), confirmUrl);
         const smsRes = await sendCustomerSMS(order.phone, smsText);
 
         order.noWhatsApp = true;
@@ -684,7 +683,7 @@ async function runAutoFollowUpCycle() {
             if (!o.noWhatsApp) {
                 await sendWhatsAppMessage(waId, reminderMsg).catch(() => {});
             }
-            const smsMsg = `${getStoreName()}: مرحباً ${o.customerName}، مازال ما أكدتش طلبيتك ${o.shopifyOrderName || o.reference} (${Math.round(Number(o.totalAmount) || 0)} دج). اضغط للتأكيد المباشر: ${confirmUrl}`;
+            const smsMsg = buildSmsConfirmationText(o, getStoreName(), confirmUrl);
             const smsRes = await sendCustomerSMS(o.phone, smsMsg);
 
             o.followUpSentAt = new Date().toISOString();
