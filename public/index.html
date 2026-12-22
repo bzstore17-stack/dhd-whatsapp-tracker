@@ -655,15 +655,58 @@
         <div id="prResultsBox" style="display:none">
           <div class="panel">
             <div class="panel-header">
-              <h3>🤖 تحليل المنتج للسوق الجزائري</h3>
-              <button type="button" class="btn btn-sm btn-primary" onclick="saveCurrentPrResult()">⭐ حفظ في قائمة المنتجات الرابحة</button>
+              <h3>🤖 التقييم الشامل للسوق الجزائري</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sm btn-info" onclick="addCurrentPrToInventory()">🚀 أضف للمخزون</button>
+                <button type="button" class="btn btn-sm btn-primary" onclick="saveCurrentPrResult()">⭐ حفظ في المنتجات الرابحة</button>
+              </div>
             </div>
             <div id="prAnalysisContent"></div>
           </div>
 
           <div class="panel">
             <div class="panel-header">
-              <h3>🚀 روابط البحث المباشر في الجزائر (Meta Ad Library • Facebook • Instagram)</h3>
+              <h3>🧮 حاسبة ربحية المنتج (محاكي الـ COD والروتور في الجزائر)</h3>
+            </div>
+            <div class="form-grid" style="margin-bottom:12px">
+              <div class="field">
+                <label>سعر الشراء / الجملة (دج)</label>
+                <input id="simCost" type="number" min="0" class="input" value="1600" oninput="recalcPrProfitSim()">
+              </div>
+              <div class="field">
+                <label>سعر البيع المقترح (دج)</label>
+                <input id="simPrice" type="number" min="0" class="input" value="3900" oninput="recalcPrProfitSim()">
+              </div>
+              <div class="field">
+                <label>متوسط التوصيل (DHD) (دج)</label>
+                <input id="simDelivery" type="number" min="0" class="input" value="600" oninput="recalcPrProfitSim()">
+              </div>
+              <div class="field">
+                <label>تكلفة الإعلان للطلبية CPA (دج)</label>
+                <input id="simCpa" type="number" min="0" class="input" value="450" oninput="recalcPrProfitSim()">
+              </div>
+              <div class="field">
+                <label>نسبة الروتور المتوقعة (%)</label>
+                <input id="simRetour" type="number" min="0" max="90" class="input" value="25" oninput="recalcPrProfitSim()">
+              </div>
+              <div class="field">
+                <label>خسارة شحن الروتور للقطعة (دج)</label>
+                <input id="simRetourFee" type="number" min="0" class="input" value="300" oninput="recalcPrProfitSim()">
+              </div>
+            </div>
+            <div id="prSimKpis" class="kpi-grid"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>✍️ حقيبة الإطلاق الجاهزة (نصوص إعلانية + استهداف + وصف شوبيفاي)</h3>
+            </div>
+            <div id="prCreativeKitBox"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>🚀 روابط البحث والتوريد (Ad Library • IG • FB • TikTok • AliExpress • Ouedkniss)</h3>
             </div>
             <div id="prLinksGrid" class="table-wrap"></div>
           </div>
@@ -678,12 +721,12 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>⭐ المنتجات المحفوظة للدراسة والتجربة (<span id="prSavedCount">0</span>)</h3>
+            <h3>⭐ خط أنابيب المنتجات المدروسة (<span id="prSavedCount">0</span>)</h3>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>المنتج</th><th>الفئة</th><th>سعر البيع المقترح</th><th>التكلفة المقدرة</th><th>روابط سريعة</th><th>حفظ بواسطة</th><th></th></tr>
+                <tr><th>المنتج</th><th>الفئة والتقييم</th><th>سعر البيع / التكلفة</th><th>المرحلة</th><th>روابط سريعة</th><th>حفظ بواسطة</th><th></th></tr>
               </thead>
               <tbody id="prSavedBody"></tbody>
             </table>

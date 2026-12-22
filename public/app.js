@@ -118,7 +118,8 @@ async function toggleAlertsAndTest() {
       document.getElementById('prResultsBox').style.display = 'block';
 
       const a = res.analysis || {};
-      const margin = (Number(a.recommendedPriceDzd) || 0) - (Number(a.estimatedCostDzd) || 0);
+      const score = Number(a.winScore) || 75;
+      const scoreCls = score >= 80 ? 'text-green' : (score >= 60 ? 'text-warn' : 'text-red');
       document.getElementById('prAnalysisContent').innerHTML = `
         <div class="kpi-grid">
           <div class="kpi-card" style="--kpi-color:#38bdf8">
@@ -127,12 +128,12 @@ async function toggleAlertsAndTest() {
             <div class="kpi-sub">${esc(a.productNameFr || '')} • ${esc(a.category || '')}</div>
           </div>
           <div class="kpi-card" style="--kpi-color:#22c55e">
-            <div class="kpi-label"><span>سعر البيع المقترح (COD)</span><span>💰</span></div>
-            <div class="kpi-value text-green">${fmtMoney(a.recommendedPriceDzd)}</div>
-            <div class="kpi-sub">تكلفة تقديرية: ${fmtMoney(a.estimatedCostDzd)} • هامش: ${fmtMoney(margin)}</div>
+            <div class="kpi-label"><span>مؤشر نجاح المنتج في الجزائر</span><span>⭐</span></div>
+            <div class="kpi-value ${scoreCls}">${score}/100</div>
+            <div class="kpi-sub">الطلب: ${esc(a.demandLevel || '-')} • المنافسة: ${esc(a.competitionLevel || '-')}</div>
           </div>
           <div class="kpi-card" style="--kpi-color:#f59e0b">
-            <div class="kpi-label"><span>تحليل السوق الجزائري</span><span>🇩🇿</span></div>
+            <div class="kpi-label"><span>تقييم السوق والروتور</span><span>🇩🇿</span></div>
             <div class="kpi-sub" style="font-size:13px;color:var(--text);line-height:1.5">${esc(a.saturationNote || '')}</div>
           </div>
         </div>
@@ -142,19 +143,63 @@ async function toggleAlertsAndTest() {
         </div>
       `;
 
+      // تحديث محاكي الربحية تلقائياً
+      if (document.getElementById('simCost')) document.getElementById('simCost').value = Number(a.estimatedCostDzd) || 1500;
+      if (document.getElementById('simPrice')) document.getElementById('simPrice').value = Number(a.recommendedPriceDzd) || 3500;
+      recalcPrProfitSim();
+
+      // حقيبة الإطلاق (نصوص إعلانية + استهداف + وصف شوبيفاي)
+      const copies = Array.isArray(a.adCopies) ? a.adCopies : [];
+      const tgt = a.targeting || {};
+      const kitBox = document.getElementById('prCreativeKitBox');
+      if (kitBox) {
+        kitBox.innerHTML = `
+          <div class="grid-2" style="margin-bottom:12px">
+            ${copies.map((c, idx) => `
+              <div class="panel" style="margin:0;background:rgba(15,23,42,0.5)">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                  <b>${esc(c.title || `نسخة ${idx + 1}`)}</b>
+                  <button type="button" class="btn btn-sm btn-info" onclick="copyRawText(this.dataset.copy)" data-copy="${esc(c.text || '')}">📋 نسخ</button>
+                </div>
+                <div style="font-size:13px;line-height:1.65;white-space:pre-line">${esc(c.text || '')}</div>
+              </div>
+            `).join('')}
+          </div>
+          <div class="grid-2">
+            <div class="panel" style="margin:0;background:rgba(15,23,42,0.5)">
+              <b>🎯 الاستهداف المقترح (Meta Ads DZ):</b>
+              <div style="margin-top:8px;font-size:13px;line-height:1.8">
+                <div>👥 <b>العمر:</b> ${esc(tgt.age || '22 - 50')} | <b>الجنس:</b> ${esc(tgt.gender || 'الكل')}</div>
+                <div>🏷️ <b>الاهتمامات:</b> ${(tgt.interests || []).map((it) => `<span class="badge badge-blue" style="margin:2px">${esc(it)}</span>`).join(' ')}</div>
+              </div>
+            </div>
+            <div class="panel" style="margin:0;background:rgba(15,23,42,0.5)">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <b>🛍️ وصف جاهز لصفحة Shopify:</b>
+                <button type="button" class="btn btn-sm btn-info" onclick="copyRawText(this.dataset.copy)" data-copy="${esc(a.shopifyDescriptionAr || '')}">📋 نسخ</button>
+              </div>
+              <div style="font-size:13px;line-height:1.65">${esc(a.shopifyDescriptionAr || '')}</div>
+            </div>
+          </div>
+        `;
+      }
+
       const links = res.links || [];
       document.getElementById('prLinksGrid').innerHTML = `
         <table>
-          <thead><tr><th>كلمة البحث</th><th>Meta Ad Library (الكل DZ)</th><th>Facebook Ads DZ</th><th>Instagram Ads DZ</th><th>منشورات Facebook</th><th>هاشتاغ Instagram</th><th>TikTok DZ</th></tr></thead>
+          <thead><tr><th>كلمة البحث</th><th>Ad Library (الكل)</th><th>إعلانات فيديو 🎥</th><th>FB Ads DZ</th><th>IG Ads DZ</th><th>Ouedkniss DZ</th><th>AliExpress / 1688</th></tr></thead>
           <tbody>
             ${links.map((l) => `<tr>
               <td><b>${esc(l.keyword)}</b></td>
-              <td><a href="${esc(l.adLibraryAll)}" target="_blank" class="btn btn-sm btn-primary">📣 Ad Library</a></td>
-              <td><a href="${esc(l.adLibraryFb)}" target="_blank" class="btn btn-sm btn-info">📘 FB Ads</a></td>
-              <td><a href="${esc(l.adLibraryIg)}" target="_blank" class="btn btn-sm btn-warn">📸 IG Ads</a></td>
-              <td><a href="${esc(l.facebookSearch)}" target="_blank" class="btn btn-sm">🔍 فيسبوك</a></td>
-              <td><a href="${esc(l.instagramTag)}" target="_blank" class="btn btn-sm">#️⃣ إنستغرام</a></td>
-              <td><a href="${esc(l.tiktokSearch)}" target="_blank" class="btn btn-sm">🎵 تيك توك</a></td>
+              <td><a href="${esc(l.adLibraryAll)}" target="_blank" class="btn btn-sm btn-primary">📣 الكل</a></td>
+              <td><a href="${esc(l.adLibraryVideo)}" target="_blank" class="btn btn-sm btn-warn">🎥 فيديو</a></td>
+              <td><a href="${esc(l.adLibraryFb)}" target="_blank" class="btn btn-sm btn-info">📘 FB</a></td>
+              <td><a href="${esc(l.adLibraryIg)}" target="_blank" class="btn btn-sm">📸 IG</a></td>
+              <td><a href="${esc(l.ouedknissSearch)}" target="_blank" class="btn btn-sm">🇩🇿 واد كنيس</a></td>
+              <td>
+                <a href="${esc(l.aliexpressSearch)}" target="_blank" class="btn btn-sm">🛒 AliExpress</a>
+                <a href="${esc(l.alibabaSearch)}" target="_blank" class="btn btn-sm">🏭 Alibaba</a>
+              </td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -165,11 +210,14 @@ async function toggleAlertsAndTest() {
       if (lib.available && Array.isArray(lib.ads) && lib.ads.length > 0) {
         libBox.innerHTML = `<div class="grid-2">${lib.ads.map((ad) => `
           <div class="panel" style="margin:0;background:rgba(15,23,42,0.55)">
-            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
               <b>${esc(ad.pageName)}</b>
-              <span class="badge badge-blue">${esc((ad.platforms || []).join(' + ') || 'Meta')}</span>
+              <div style="display:flex;gap:4px">
+                ${ad.isWinnerSignal ? `<span class="badge badge-green">🔥 شغال ${ad.runningDays} يوم</span>` : (ad.runningDays ? `<span class="badge badge-amber">${ad.runningDays} يوم</span>` : '')}
+                <span class="badge badge-blue">${esc((ad.platforms || []).join(' + ') || 'Meta')}</span>
+              </div>
             </div>
-            <div class="text-muted" style="font-size:12px;margin-bottom:8px">بدأ: ${esc(String(ad.startedAt || '').slice(0, 10))}</div>
+            <div class="text-muted" style="font-size:12px;margin-bottom:8px">الكلمة: ${esc(ad.matchedKeyword || '')} • بدأ: ${esc(String(ad.startedAt || '').slice(0, 10))}</div>
             <div style="font-size:13px;line-height:1.6;margin-bottom:10px">${esc((ad.body || ad.title || '').slice(0, 240))}</div>
             ${ad.snapshotUrl ? `<a href="${esc(ad.snapshotUrl)}" target="_blank" class="btn btn-sm btn-info">👁️ معاينة الإعلان الأصلي</a>` : ''}
           </div>
@@ -1398,20 +1446,112 @@ function renderProductResearchSaved() {
   if (cnt) cnt.textContent = list.length;
   if (!tbody) return;
   tbody.innerHTML = list.length === 0
-    ? '<tr><td colspan="7" class="empty">لا توجد منتجات محفوظة بعد — ابحث عن أي منتج واضغط "حفظ في قائمة المنتجات الرابحة".</td></tr>'
+    ? '<tr><td colspan="7" class="empty">لا توجد منتجات محفوظة بعد — ابحث عن أي منتج واضغط "حفظ في المنتجات الرابحة".</td></tr>'
     : list.map((p) => {
       const kw = encodeURIComponent((p.keywords && p.keywords[0]) || p.nameFr || p.nameAr || '');
       const adLibUrl = `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=DZ&q=${kw}`;
+      const st = p.status || 'studying';
+      const pid = esc(p._id);
       return `<tr>
         <td><b>${esc(p.nameAr)}</b>${p.nameFr ? `<div class="text-muted" style="font-size:12px">${esc(p.nameFr)}</div>` : ''}</td>
-        <td><span class="badge badge-blue">${esc(p.category || 'عام')}</span></td>
-        <td class="text-green"><b>${fmtMoney(p.recommendedPriceDzd)}</b></td>
-        <td class="text-warn">${fmtMoney(p.estimatedCostDzd)}</td>
+        <td>
+          <span class="badge badge-blue">${esc(p.category || 'عام')}</span>
+          ${p.winScore ? `<div style="margin-top:4px"><span class="badge ${p.winScore >= 75 ? 'badge-green' : 'badge-amber'}">⭐ ${p.winScore}/100</span></div>` : ''}
+        </td>
+        <td><b class="text-green">${fmtMoney(p.recommendedPriceDzd)}</b><div class="text-warn" style="font-size:12px">تكلفة: ${fmtMoney(p.estimatedCostDzd)}</div></td>
+        <td>
+          <select class="input" style="padding:4px 6px;font-size:12px;min-width:130px" onchange="updatePrStatus('${pid}', this.value)">
+            <option value="studying" ${st === 'studying' ? 'selected' : ''}>🔍 قيد الدراسة</option>
+            <option value="testing" ${st === 'testing' ? 'selected' : ''}>🧪 قيد التجربة (Test)</option>
+            <option value="winner" ${st === 'winner' ? 'selected' : ''}>🔥 منتج رابح (Winner)</option>
+            <option value="rejected" ${st === 'rejected' ? 'selected' : ''}>❌ مرفوض</option>
+          </select>
+        </td>
         <td><a href="${adLibUrl}" target="_blank" class="btn btn-sm btn-info">🔎 Ad Library DZ</a></td>
         <td class="text-muted">${esc(p.savedBy || '-')}</td>
-        <td><button class="btn btn-sm btn-danger" onclick="deletePrSaved('${esc(p._id)}')">🗑️</button></td>
+        <td><button class="btn btn-sm btn-danger" onclick="deletePrSaved('${pid}')">🗑️</button></td>
       </tr>`;
     }).join('');
+}
+
+function recalcPrProfitSim() {
+  const cost = Number(document.getElementById('simCost')?.value) || 0;
+  const price = Number(document.getElementById('simPrice')?.value) || 0;
+  const deliv = Number(document.getElementById('simDelivery')?.value) || 0;
+  const cpa = Number(document.getElementById('simCpa')?.value) || 0;
+  const retPct = Math.min(95, Math.max(0, Number(document.getElementById('simRetour')?.value) || 0));
+  const retFee = Number(document.getElementById('simRetourFee')?.value) || 0;
+  const box = document.getElementById('prSimKpis');
+  if (!box) return;
+
+  const delivRate = (100 - retPct) / 100;
+  const deliveredOrders100 = Math.round(100 * delivRate);
+  const returnedOrders100 = 100 - deliveredOrders100;
+
+  const revenue100 = deliveredOrders100 * price;
+  const cogs100 = deliveredOrders100 * cost;
+  const deliv100 = deliveredOrders100 * deliv;
+  const ads100 = 100 * cpa;
+  const ret100 = returnedOrders100 * retFee;
+  const net100 = revenue100 - cogs100 - deliv100 - ads100 - ret100;
+  const netPerDelivered = deliveredOrders100 > 0 ? Math.round(net100 / deliveredOrders100) : 0;
+  const grossMarginPerUnit = price - cost - deliv;
+  const maxCpa = Math.max(0, Math.round((grossMarginPerUnit * delivRate) - ((1 - delivRate) * retFee)));
+
+  box.innerHTML = `
+    <div class="kpi-card" style="--kpi-color:${net100 >= 0 ? '#22c55e' : '#ef4444'}">
+      <div class="kpi-label"><span>صافي ربح 100 طلبية</span><span>🏆</span></div>
+      <div class="kpi-value ${net100 >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(net100)}</div>
+      <div class="kpi-sub">${deliveredOrders100} مسلّمة • ${returnedOrders100} روتور</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#38bdf8">
+      <div class="kpi-label"><span>صافي الربح لكل طلبية مسلّمة</span><span>💵</span></div>
+      <div class="kpi-value">${fmtMoney(netPerDelivered)}</div>
+      <div class="kpi-sub">بعد الإعلان والتوصيل والروتور</div>
+    </div>
+    <div class="kpi-card" style="--kpi-color:#f59e0b">
+      <div class="kpi-label"><span>أقصى CPA مسموح (نقطة التعادل)</span><span>🎯</span></div>
+      <div class="kpi-value text-warn">${fmtMoney(maxCpa)}</div>
+      <div class="kpi-sub">لا تتجاوز هذا السعر للإعلان للطلبية</div>
+    </div>
+  `;
+}
+
+function copyRawText(txt) {
+  navigator.clipboard?.writeText(txt)
+    .then(() => toast('✅ تم نسخ النص!'))
+    .catch(() => toast('❌ تعذر النسخ', true));
+}
+
+async function addCurrentPrToInventory() {
+  const a = lastPrResult?.analysis;
+  if (!a) return;
+  try {
+    await api('/api/inventory', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: a.productNameAr || a.productNameFr || 'منتج جديد',
+        shopifyMatch: [a.productNameAr, a.productNameFr, ...(a.keywords || []).slice(0, 2)].filter(Boolean).join(', '),
+        costPrice: Number(document.getElementById('simCost')?.value || a.estimatedCostDzd) || 0,
+        sellPrice: Number(document.getElementById('simPrice')?.value || a.recommendedPriceDzd) || 0,
+        quantity: 0,
+        lowStockThreshold: 5
+      })
+    });
+    toast('🚀 تمت إضافة المنتج إلى مخزون المحل بنجاح!');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function updatePrStatus(id, status) {
+  try {
+    await api(`/api/product-research/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ status })
+    });
+    toast('✅ تم تحديث مرحلة المنتج');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function saveCurrentPrResult() {
@@ -1424,13 +1564,15 @@ async function saveCurrentPrResult() {
         nameAr: a.productNameAr,
         nameFr: a.productNameFr,
         category: a.category,
-        recommendedPriceDzd: a.recommendedPriceDzd,
-        estimatedCostDzd: a.estimatedCostDzd,
+        winScore: a.winScore || 75,
+        status: 'studying',
+        recommendedPriceDzd: Number(document.getElementById('simPrice')?.value || a.recommendedPriceDzd) || 0,
+        estimatedCostDzd: Number(document.getElementById('simCost')?.value || a.estimatedCostDzd) || 0,
         keywords: a.keywords,
         note: a.saturationNote
       })
     });
-    toast('⭐ تم حفظ المنتج في قائمة المنتجات الرابحة');
+    toast('⭐ تم حفظ المنتج في خط الأنابيب');
     await loadDashboard();
   } catch (e) { toast(e.message, true); }
 }
@@ -2055,7 +2197,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('prResultsBox').style.display = 'block';
 
       const a = res.analysis || {};
-      const margin = (Number(a.recommendedPriceDzd) || 0) - (Number(a.estimatedCostDzd) || 0);
+      const score = Number(a.winScore) || 75;
+      const scoreCls = score >= 80 ? 'text-green' : (score >= 60 ? 'text-warn' : 'text-red');
       document.getElementById('prAnalysisContent').innerHTML = `
         <div class="kpi-grid">
           <div class="kpi-card" style="--kpi-color:#38bdf8">
@@ -2064,12 +2207,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             <div class="kpi-sub">${esc(a.productNameFr || '')} • ${esc(a.category || '')}</div>
           </div>
           <div class="kpi-card" style="--kpi-color:#22c55e">
-            <div class="kpi-label"><span>سعر البيع المقترح (COD)</span><span>💰</span></div>
-            <div class="kpi-value text-green">${fmtMoney(a.recommendedPriceDzd)}</div>
-            <div class="kpi-sub">تكلفة تقديرية: ${fmtMoney(a.estimatedCostDzd)} • هامش: ${fmtMoney(margin)}</div>
+            <div class="kpi-label"><span>مؤشر نجاح المنتج في الجزائر</span><span>⭐</span></div>
+            <div class="kpi-value ${scoreCls}">${score}/100</div>
+            <div class="kpi-sub">الطلب: ${esc(a.demandLevel || '-')} • المنافسة: ${esc(a.competitionLevel || '-')}</div>
           </div>
           <div class="kpi-card" style="--kpi-color:#f59e0b">
-            <div class="kpi-label"><span>تحليل السوق الجزائري</span><span>🇩🇿</span></div>
+            <div class="kpi-label"><span>تقييم السوق والروتور</span><span>🇩🇿</span></div>
             <div class="kpi-sub" style="font-size:13px;color:var(--text);line-height:1.5">${esc(a.saturationNote || '')}</div>
           </div>
         </div>
@@ -2079,19 +2222,63 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
       `;
 
+      // تحديث محاكي الربحية تلقائياً
+      if (document.getElementById('simCost')) document.getElementById('simCost').value = Number(a.estimatedCostDzd) || 1500;
+      if (document.getElementById('simPrice')) document.getElementById('simPrice').value = Number(a.recommendedPriceDzd) || 3500;
+      recalcPrProfitSim();
+
+      // حقيبة الإطلاق (نصوص إعلانية + استهداف + وصف شوبيفاي)
+      const copies = Array.isArray(a.adCopies) ? a.adCopies : [];
+      const tgt = a.targeting || {};
+      const kitBox = document.getElementById('prCreativeKitBox');
+      if (kitBox) {
+        kitBox.innerHTML = `
+          <div class="grid-2" style="margin-bottom:12px">
+            ${copies.map((c, idx) => `
+              <div class="panel" style="margin:0;background:rgba(15,23,42,0.5)">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                  <b>${esc(c.title || `نسخة ${idx + 1}`)}</b>
+                  <button type="button" class="btn btn-sm btn-info" onclick="copyRawText(this.dataset.copy)" data-copy="${esc(c.text || '')}">📋 نسخ</button>
+                </div>
+                <div style="font-size:13px;line-height:1.65;white-space:pre-line">${esc(c.text || '')}</div>
+              </div>
+            `).join('')}
+          </div>
+          <div class="grid-2">
+            <div class="panel" style="margin:0;background:rgba(15,23,42,0.5)">
+              <b>🎯 الاستهداف المقترح (Meta Ads DZ):</b>
+              <div style="margin-top:8px;font-size:13px;line-height:1.8">
+                <div>👥 <b>العمر:</b> ${esc(tgt.age || '22 - 50')} | <b>الجنس:</b> ${esc(tgt.gender || 'الكل')}</div>
+                <div>🏷️ <b>الاهتمامات:</b> ${(tgt.interests || []).map((it) => `<span class="badge badge-blue" style="margin:2px">${esc(it)}</span>`).join(' ')}</div>
+              </div>
+            </div>
+            <div class="panel" style="margin:0;background:rgba(15,23,42,0.5)">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <b>🛍️ وصف جاهز لصفحة Shopify:</b>
+                <button type="button" class="btn btn-sm btn-info" onclick="copyRawText(this.dataset.copy)" data-copy="${esc(a.shopifyDescriptionAr || '')}">📋 نسخ</button>
+              </div>
+              <div style="font-size:13px;line-height:1.65">${esc(a.shopifyDescriptionAr || '')}</div>
+            </div>
+          </div>
+        `;
+      }
+
       const links = res.links || [];
       document.getElementById('prLinksGrid').innerHTML = `
         <table>
-          <thead><tr><th>كلمة البحث</th><th>Meta Ad Library (الكل DZ)</th><th>Facebook Ads DZ</th><th>Instagram Ads DZ</th><th>منشورات Facebook</th><th>هاشتاغ Instagram</th><th>TikTok DZ</th></tr></thead>
+          <thead><tr><th>كلمة البحث</th><th>Ad Library (الكل)</th><th>إعلانات فيديو 🎥</th><th>FB Ads DZ</th><th>IG Ads DZ</th><th>Ouedkniss DZ</th><th>AliExpress / 1688</th></tr></thead>
           <tbody>
             ${links.map((l) => `<tr>
               <td><b>${esc(l.keyword)}</b></td>
-              <td><a href="${esc(l.adLibraryAll)}" target="_blank" class="btn btn-sm btn-primary">📣 Ad Library</a></td>
-              <td><a href="${esc(l.adLibraryFb)}" target="_blank" class="btn btn-sm btn-info">📘 FB Ads</a></td>
-              <td><a href="${esc(l.adLibraryIg)}" target="_blank" class="btn btn-sm btn-warn">📸 IG Ads</a></td>
-              <td><a href="${esc(l.facebookSearch)}" target="_blank" class="btn btn-sm">🔍 فيسبوك</a></td>
-              <td><a href="${esc(l.instagramTag)}" target="_blank" class="btn btn-sm">#️⃣ إنستغرام</a></td>
-              <td><a href="${esc(l.tiktokSearch)}" target="_blank" class="btn btn-sm">🎵 تيك توك</a></td>
+              <td><a href="${esc(l.adLibraryAll)}" target="_blank" class="btn btn-sm btn-primary">📣 الكل</a></td>
+              <td><a href="${esc(l.adLibraryVideo)}" target="_blank" class="btn btn-sm btn-warn">🎥 فيديو</a></td>
+              <td><a href="${esc(l.adLibraryFb)}" target="_blank" class="btn btn-sm btn-info">📘 FB</a></td>
+              <td><a href="${esc(l.adLibraryIg)}" target="_blank" class="btn btn-sm">📸 IG</a></td>
+              <td><a href="${esc(l.ouedknissSearch)}" target="_blank" class="btn btn-sm">🇩🇿 واد كنيس</a></td>
+              <td>
+                <a href="${esc(l.aliexpressSearch)}" target="_blank" class="btn btn-sm">🛒 AliExpress</a>
+                <a href="${esc(l.alibabaSearch)}" target="_blank" class="btn btn-sm">🏭 Alibaba</a>
+              </td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -2102,11 +2289,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (lib.available && Array.isArray(lib.ads) && lib.ads.length > 0) {
         libBox.innerHTML = `<div class="grid-2">${lib.ads.map((ad) => `
           <div class="panel" style="margin:0;background:rgba(15,23,42,0.55)">
-            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
               <b>${esc(ad.pageName)}</b>
-              <span class="badge badge-blue">${esc((ad.platforms || []).join(' + ') || 'Meta')}</span>
+              <div style="display:flex;gap:4px">
+                ${ad.isWinnerSignal ? `<span class="badge badge-green">🔥 شغال ${ad.runningDays} يوم</span>` : (ad.runningDays ? `<span class="badge badge-amber">${ad.runningDays} يوم</span>` : '')}
+                <span class="badge badge-blue">${esc((ad.platforms || []).join(' + ') || 'Meta')}</span>
+              </div>
             </div>
-            <div class="text-muted" style="font-size:12px;margin-bottom:8px">بدأ: ${esc(String(ad.startedAt || '').slice(0, 10))}</div>
+            <div class="text-muted" style="font-size:12px;margin-bottom:8px">الكلمة: ${esc(ad.matchedKeyword || '')} • بدأ: ${esc(String(ad.startedAt || '').slice(0, 10))}</div>
             <div style="font-size:13px;line-height:1.6;margin-bottom:10px">${esc((ad.body || ad.title || '').slice(0, 240))}</div>
             ${ad.snapshotUrl ? `<a href="${esc(ad.snapshotUrl)}" target="_blank" class="btn btn-sm btn-info">👁️ معاينة الإعلان الأصلي</a>` : ''}
           </div>

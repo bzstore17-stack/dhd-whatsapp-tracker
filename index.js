@@ -1837,6 +1837,8 @@ const server = http.createServer(async (req, res) => {
                 nameAr: String(b.nameAr || 'منتج').trim(),
                 nameFr: String(b.nameFr || '').trim(),
                 category: String(b.category || 'عام').trim(),
+                winScore: Number(b.winScore) || 0,
+                status: ['studying', 'testing', 'winner', 'rejected'].includes(b.status) ? b.status : 'studying',
                 recommendedPriceDzd: Number(b.recommendedPriceDzd) || 0,
                 estimatedCostDzd: Number(b.estimatedCostDzd) || 0,
                 keywords: Array.isArray(b.keywords) ? b.keywords : [],
@@ -1849,9 +1851,23 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true, item: doc });
         }
 
-        const prDelMatch = pathname.match(/^\/api\/product-research\/([^/]+)$/);
-        if (prDelMatch && req.method === 'DELETE') {
-            await db.remove('product_research', decodeURIComponent(prDelMatch[1]));
+        const prIdMatch = pathname.match(/^\/api\/product-research\/([^/]+)$/);
+        if (prIdMatch && req.method === 'PUT') {
+            const id = decodeURIComponent(prIdMatch[1]);
+            const existing = await db.get('product_research', id);
+            if (!existing) return sendJson(res, 404, { error: 'المنتج غير موجود' });
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            if (b.status && ['studying', 'testing', 'winner', 'rejected'].includes(b.status)) {
+                existing.status = b.status;
+            }
+            if (b.note !== undefined) existing.note = String(b.note).trim();
+            existing.updatedAt = new Date().toISOString();
+            await db.upsert('product_research', existing);
+            return sendJson(res, 200, { ok: true, item: existing });
+        }
+        if (prIdMatch && req.method === 'DELETE') {
+            await db.remove('product_research', decodeURIComponent(prIdMatch[1]));
             return sendJson(res, 200, { ok: true });
         }
 
