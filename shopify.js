@@ -188,7 +188,60 @@ function parseShopifyOrder(payload, settings = {}) {
     };
 }
 
+const MALE_EXCEPTIONS = new Set([
+    'حمزة', 'حمزه', 'أسامة', 'اسامة', 'اسامه', 'عبيدة', 'معاوية', 'طلحة', 'قتيبة', 'عكرمة', 'حذيفة',
+    'عيسى', 'موسى', 'يحيى', 'يحي', 'مصطفى', 'مرتضى', 'مجتبى', 'رضا', 'زكرياء', 'زكريا', 'علاء', 'بهاء', 'ضياء', 'ولاء'
+]);
+
+const FEMALE_NAMES = new Set([
+    'ليلى', 'ليلا', 'خيرة', 'منال', 'مريم', 'فاطمة', 'فتيحة', 'زهرة', 'الزهرة', 'أمينة', 'امينة',
+    'سارة', 'ساره', 'سعاد', 'سميرة', 'نادية', 'نبيلة', 'كريمة', 'كوثر', 'إيمان', 'ايمان', 'إيناس', 'ايناس',
+    'أسماء', 'اسماء', 'شيماء', 'أحلام', 'احلام', 'إكرام', 'اكرام', 'وئام', 'ياسمين', 'يسمينة', 'رانيا',
+    'ريم', 'هبة', 'هدى', 'نور', 'نوال', 'حنان', 'حياة', 'حورية', 'خديجة', 'عائشة', 'عيشة', 'جميلة',
+    'زينب', 'صبرينة', 'صافية', 'نسيمة', 'فضيلة', 'فوزية', 'نصيرة', 'ليليا', 'مليكة', 'رشيدة', 'سعيدة',
+    'عزيزة', 'لبنى', 'بسمة', 'رحمة', 'آية', 'اية', 'ملاك', 'لينا', 'سلمى', 'سليمة', 'حسناء', 'حسينة',
+    'لطيفة', 'وفاء', 'صفاء', 'رجاء', 'دعاء', 'نجاة', 'نجلاء', 'سمية', 'رقية', 'أسيا', 'آسيا', 'اسيا',
+    'دنيا', 'بشرى', 'يسرى', 'ذكرى', 'ضحى', 'غزلان', 'إلهام', 'الهام', 'سهام', 'سيرين', 'شيرين',
+    'نرمين', 'نسرين', 'صابرين', 'كنزة', 'نزهة', 'بثينة', 'أمل', 'امل', 'امال', 'آمال', 'وداد', 'سماح',
+    'عبير', 'غادة', 'هديل', 'تسنيم', 'سلسبيل', 'أريج', 'رحاب', 'منى', 'نهى', 'ندى', 'هاجر', 'ماريا',
+    'أميرة', 'اميرة', 'شهيناز', 'رميساء', 'ميساء', 'فرح', 'حفصة', 'سكينة', 'كلثوم', 'زوليخة', 'زهيرة',
+    'leila', 'laila', 'kheira', 'khira', 'manel', 'meriem', 'mariem', 'fatima', 'fatiha', 'zohra',
+    'amina', 'sara', 'sarah', 'souad', 'samira', 'nadia', 'nabila', 'karima', 'kaouther', 'kawther',
+    'imen', 'imane', 'ines', 'asma', 'chaima', 'ahlem', 'ikram', 'yasmine', 'rania', 'rym', 'hiba',
+    'houda', 'nour', 'nawel', 'hanane', 'hayat', 'houria', 'khadidja', 'aicha', 'djamila', 'zineb',
+    'sabrina', 'safia', 'nesrine', 'nissrine', 'fadhila', 'faouzia', 'nacera', 'lylia', 'malika',
+    'rachida', 'saida', 'aziza', 'loubna', 'basma', 'rahma', 'aya', 'malak', 'lina', 'salma',
+    'salima', 'hasna', 'latifa', 'wafa', 'safa', 'radia', 'nadjet', 'soumia', 'assia', 'dounia',
+    'bouchra', 'yousra', 'ilhem', 'sihem', 'sirine', 'chirine', 'kenza', 'amel', 'wided', 'abir',
+    'hadjer', 'maria', 'amira', 'chahinez', 'roumaissa', 'farah', 'soukaina', 'zoulikha', 'zahira'
+]);
+
+function detectCustomerGender(fullName = '') {
+    const raw = String(fullName || '').trim();
+    if (!raw) return 'male';
+    const cleaned = raw.replace(/^(الأخ|الاخ|الأخت|الاخت|السيد|السيدة|مدام|mme|madame|mr|m\.?)\s+/i, '').trim();
+    const tokens = cleaned.split(/[\s\-_]+/).filter(Boolean);
+    const first = (tokens[0] || '').toLowerCase();
+    if (!first) return 'male';
+
+    if (MALE_EXCEPTIONS.has(first)) return 'male';
+    if (FEMALE_NAMES.has(first)) return 'female';
+    if (tokens[1] && FEMALE_NAMES.has(tokens[1].toLowerCase()) && !MALE_EXCEPTIONS.has(tokens[1].toLowerCase())) {
+        return 'female';
+    }
+    // أسماء عربية تنتهي بتاء مربوطة وليست من استثناءات الذكور
+    if (/^[\u0600-\u06FF]{3,}ة$/.test(first)) return 'female';
+    // ألقاب صريحة في الاسم
+    if (/^(السيدة|مدام|الأخت|mme|madame)\b/i.test(raw)) return 'female';
+    return 'male';
+}
+
+function getHonorific(fullName = '') {
+    return detectCustomerGender(fullName) === 'female' ? 'أختي' : 'أخي';
+}
+
 function buildConfirmationMessage(order, storeName = 'BZ STORE') {
+    const honor = getHonorific(order.customerName);
     const itemsLines = (order.items || [])
         .map((i) => `• ${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}`)
         .join('\n');
@@ -206,7 +259,7 @@ function buildConfirmationMessage(order, storeName = 'BZ STORE') {
     }
 
     return (
-`عزيزنا الزبون *${order.customerName}* 👋
+`مرحباً ${honor} *${order.customerName}* 👋
 
 لقد قمت بالتقدم بطلب من متجر *${storeName}* (رقم *${order.shopifyOrderName || order.reference}*):
 
@@ -215,7 +268,9 @@ ${itemsLines || '• طلبية جديدة'}
 📍 الولاية: *${order.wilaya}*
 🏘️ البلدية: *${order.commune}*
 ${deliveryLine}
-💰 السعر الحقيقي الإجمالي: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*`
+💰 السعر الحقيقي الإجمالي: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
+
+شكراً لك ${honor} 💚`
     );
 }
 
@@ -230,6 +285,7 @@ _(أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب �
 }
 
 function buildSmsConfirmationMessage(order, storeName = 'BZ STORE', confirmUrl = '') {
+    const honor = getHonorific(order.customerName);
     const itemsTxt = (order.items || [])
         .map((i) => `${i.name}${i.variant ? ` (${i.variant})` : ''} x${i.qty}`)
         .join('، ') || 'طلبية جديدة';
@@ -244,7 +300,7 @@ function buildSmsConfirmationMessage(order, storeName = 'BZ STORE', confirmUrl =
     const totalTxt = Math.round(Number(order.totalAmount) || 0).toLocaleString('en-US');
     const locTxt = [order.wilaya, order.commune].filter(Boolean).join(' - ');
     const urlPart = confirmUrl ? ` لتأكيد الطلبية اضغط هنا: ${confirmUrl}` : '';
-    return `${storeName}: مرحباً ${order.customerName}، طلبيتك ${order.shopifyOrderName || order.reference}: ${itemsTxt} | ${deliveryTxt} | ${locTxt} | المجموع: ${totalTxt} دج.${urlPart}`;
+    return `${storeName}: مرحباً ${honor} ${order.customerName}، طلبيتك ${order.shopifyOrderName || order.reference}: ${itemsTxt} | ${deliveryTxt} | ${locTxt} | المجموع: ${totalTxt} دج. شكراً لك ${honor}.${urlPart}`;
 }
 
 function parseShopifyDraftOrder(payload, settings = {}) {
@@ -269,11 +325,12 @@ function parseShopifyDraftOrder(payload, settings = {}) {
 }
 
 function buildDraftRecoveryMessage(order, storeName = 'BZ STORE') {
+    const honor = getHonorific(order.customerName);
     const itemsLines = (order.items || [])
         .map((i) => `• ${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}`)
         .join('\n');
     return (
-`مرحباً *${order.customerName}* 👋
+`مرحباً ${honor} *${order.customerName}* 👋
 
 لاحظنا أنك بدأت طلبية من متجر *${storeName}* (رقم *${order.shopifyOrderName || order.reference}*) ومازال ما تأكدتش:
 
@@ -282,7 +339,7 @@ ${itemsLines || '• طلبية جديدة'}
 💰 السعر: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
 
 إذا مازلت حاب تكمل الطلبية وتصلك مع *DHD Express*:
-✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن وإرسالها لك! 💚`
+✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن، شكراً لك ${honor}! 💚`
     );
 }
 
@@ -304,6 +361,8 @@ module.exports = {
     verifyShopifyHmac,
     parseShopifyOrder,
     parseShopifyDraftOrder,
+    detectCustomerGender,
+    getHonorific,
     buildConfirmationMessage,
     buildSecondConfirmButtonMessage,
     buildSmsConfirmationMessage,

@@ -14,7 +14,7 @@ const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
-const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
+const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, getHonorific, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
 // 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
@@ -275,10 +275,11 @@ async function dispatchOrderToDhd(order) {
 
         // إشعار الزبون برقم التتبع
         const waId = formatWhatsAppNumber(order.phone);
+        const honor = getHonorific(order.customerName);
         if (waId && isConnected) {
             await sendWhatsAppMessage(
                 waId,
-                `✅ شكراً لتأكيدك *${order.customerName}*!\n\nتم تسجيل طلبيتك رقم *${order.shopifyOrderName || order.reference}* لدى شركة *DHD Express*.\n📦 رقم التتبع: *${result.tracking}*\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\nراح نبعثولك إشعار فور وصولها لولايتك وخروج الموزع! 💚`
+                `✅ شكراً لتأكيدك ${honor} *${order.customerName}*!\n\nتم تسجيل طلبيتك رقم *${order.shopifyOrderName || order.reference}* لدى شركة *DHD Express*.\n📦 رقم التتبع: *${result.tracking}*\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\nراح نبعثولك إشعار فور وصولها لولايتك وخروج الموزع، شكراً لك ${honor}! 💚`
             ).catch(() => {});
         }
 
@@ -671,14 +672,15 @@ async function runAutoFollowUpCycle() {
             o.confirmToken = crypto.randomBytes(8).toString('hex');
         }
         const confirmUrl = `${getPublicBaseUrl()}/confirm/${o.confirmToken}`;
+        const honor = getHonorific(o.customerName);
         const reminderMsg =
-`مرحباً *${o.customerName}* 👋
+`مرحباً ${honor} *${o.customerName}* 👋
 
 تذكير لطيف بخصوص طلبيتك رقم *${o.shopifyOrderName || o.reference}* من متجر *${getStoreName()}* (${(o.items || []).map((i) => i.name).join('، ')} — *${Math.round(Number(o.totalAmount) || 0).toLocaleString()} دج*).
 
 مازال ما وصلناش تأكيدك، اضغط لتأكيد الطلبية وإرسالها مباشرة:
 👉 ${confirmUrl}
-أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب! 💚`;
+أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب، شكراً لك ${honor}! 💚`;
         try {
             if (!o.noWhatsApp) {
                 await sendWhatsAppMessage(waId, reminderMsg).catch(() => {});
@@ -2295,7 +2297,8 @@ async function startWhatsApp() {
                             if (appSettings.autoSendToDhdOnConfirm) {
                                 await dispatchOrderToDhd(pendingOrder);
                             } else {
-                                await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك *${pendingOrder.customerName}*! تم تأكيد طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بنجاح وراح نجهزوها لك في أقرب وقت. 💚` }, { quoted: msg });
+                                const honor = getHonorific(pendingOrder.customerName);
+                                await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك ${honor} *${pendingOrder.customerName}*! تم تأكيد طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بنجاح وراح نجهزوها لك في أقرب وقت. 💚` }, { quoted: msg });
                                 await sendToAdmins(
                                     `✅ *تم تأكيد طلبية من الزبون!*\n\n🛒 الطلب: *${pendingOrder.shopifyOrderName || pendingOrder.reference}*\n👤 الزبون: *${pendingOrder.customerName}* (${pendingOrder.phone})\n📍 ${pendingOrder.wilaya} - ${pendingOrder.commune}\n💰 المبلغ: *${Math.round(Number(pendingOrder.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة* (لم تُرسل لـ DHD — جاهزة في لوحة التحكم متى أردت إرسالها).`
                                 );
@@ -2308,7 +2311,7 @@ async function startWhatsApp() {
                             pendingOrder.updatedAt = new Date().toISOString();
                             pendingOrder.history = [...(pendingOrder.history || []), { at: new Date().toISOString(), event: `ألغى الزبون الطلبية عبر الواتساب: "${rawText.slice(0, 60)}"` }];
                             await db.upsert('shopify_orders', pendingOrder);
-                            await sock.sendMessage(from, { text: `تم إلغاء طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بكل لطف. إذا بدّلت رايك في أي وقت رانا في الخدمة! 💚` }, { quoted: msg });
+                            await sock.sendMessage(from, { text: `تم إلغاء طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بكل لطف ${getHonorific(pendingOrder.customerName)}. إذا بدّلت رايك في أي وقت رانا في الخدمة! 💚` }, { quoted: msg });
                             await sendToAdmins(`❌ *إلغاء طلبية من الزبون*\n📦 ${pendingOrder.shopifyOrderName} — ${pendingOrder.customerName} (${pendingOrder.phone})`);
                             continue;
                         }
@@ -2332,15 +2335,16 @@ async function startWhatsApp() {
                     });
                     if (userOrder) {
                         const n = dhd.normalizeDhdStatus(userOrder);
+                        const honor = getHonorific(n.name);
                         const replyMsg =
-`أهلاً بك! 👋
+`مرحباً ${honor} ${n.name} 👋
 
 📋 حالة طلبك الحالية هي: *${n.labelAr}*
 📦 رقم التتبع: *${n.tracking}*
 📍 الولاية/العنوان: ${n.wilayaName} — ${n.address}
 💰 المبلغ: ${n.amount.toLocaleString()} دج
 
-يسعدنا دائماً خدمتك! 💚`;
+شكراً لك ${honor}، يسعدنا دائماً خدمتك! 💚`;
                         await sock.sendMessage(from, { text: replyMsg }, { quoted: msg });
                         console.log(`🤖 💬 تم الرد الآلي التلقائي على الزبون: ${from}`);
                         continue;
@@ -2380,15 +2384,16 @@ ${storeUrl}
                         return p && db.normalizePhoneDigits(p) === senderNorm;
                     });
                     const ns = userOrder ? dhd.normalizeDhdStatus(userOrder) : null;
+                    const customerHonor = ns ? getHonorific(ns.name) : '';
                     const orderContext = ns
-                        ? `معلومات طلبية الزبون: رقم التتبع=${ns.tracking}, الحالة=${ns.labelAr} (${ns.rawStatus}), السومة=${ns.amount} دج, العنوان=${ns.wilayaName} - ${ns.address}.`
+                        ? `معلومات طلبية الزبون (اسمه: ${ns.name}، خاطبه بـ "${customerHonor}"): رقم التتبع=${ns.tracking}, الحالة=${ns.labelAr} (${ns.rawStatus}), السومة=${ns.amount} دج, العنوان=${ns.wilayaName} - ${ns.address}.`
                         : 'لا توجد طلبية مسجلة حالياً بهذا الرقم.';
                     const storeContext = storeUrl ? `رابط المتجر الإلكتروني للطلب: ${storeUrl}.` : '';
                     const feesContext = dhd.getFeesText() ? `\nجدول أسعار التوصيل الحقيقية من DHD Express (الولاية: سعر المنزل | سعر المكتب Stop Desk):\n${dhd.getFeesText()}` : '';
                     const pricingRules = `قواعد الأسعار والتوصيل الرسمية في ${getStoreName()}:
 - حاملة الأحذية (Porte-chaussures): 3 رفوف السعر الحقيقي 19,500 دج | 5 رفوف السعر الحقيقي 25,000 دج، والتوصيل مجاني لجميع الولايات.
 - رفوف التنظيم (الرف العمودي متعدد الاستعمالات): التوصيل حسب الولاية (إذا سأل الزبون، اطلب منه يعطيك الولاية واعطيه سعر التوصيل من جدول DHD).`;
-                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (${getStoreName()}) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. إذا سأل الزبون عن سعر التوصيل ولم يذكر ولايته وبلديته، اطلب منه يذكرلك الولاية والبلدية باش تعطيه السعر بدقة. وإذا ذكر الولاية، أعطيه سعر التوصيل للمنزل وسعر التوصيل للمكتب (Stop Desk) من الجدول التالي بدقة. ${pricingRules} ${storeContext} ${orderContext} ${feesContext}`;
+                    const systemPrompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (${getStoreName()}) يتعامل مع شركة التوصيل DHD Express. رد على الزبون بدقة حسب سؤاله (سواء كان نص أو رسالة صوتية) وبأسلوب طبيعي مختصر بالدارجة الجزائرية، وتفكر سياق المحادثة السابقة. مهم جداً: إذا عرفت اسم الزبون أو نوعه، خاطب الرجل بـ "أخي" وخاطب المرأة بـ "أختي" (مثلاً: مرحباً أختي / شكراً لك أختي). إذا سأل الزبون عن سعر التوصيل ولم يذكر ولايته وبلديته، اطلب منه يذكرلك الولاية والبلدية باش تعطيه السعر بدقة. وإذا ذكر الولاية، أعطيه سعر التوصيل للمنزل وسعر التوصيل للمكتب (Stop Desk) من الجدول التالي بدقة. ${pricingRules} ${storeContext} ${orderContext} ${feesContext}`;
 
                     let userParts = [{ text: rawText }];
                     if (isAudio) {
@@ -2556,6 +2561,7 @@ async function checkAndNotifyOrders() {
         if (!trackingCode) continue;
 
         const customerName = n.name;
+        const honor = getHonorific(customerName);
         const customerPhone = n.phone;
         const city = n.address || n.wilayaName || 'مدينتك';
         const price = n.amount;
@@ -2575,14 +2581,14 @@ async function checkAndNotifyOrders() {
         // 0) 📦 قيد التحضير (preparing) -> واتساب + SMS
         if (n.key === 'preparing' && !db.hasSentOrder(trackingCode, 'PREPARING')) {
             const prepWa =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 📦 طلبيتك رقم *${trackingCode}* من متجر *${getStoreName()}* راهي الآن *قيد التحضير والتغليف*!
 📍 الوجهة: *${n.wilayaName}* — ${city}
 💰 المبلغ عند الاستلام: *${price.toLocaleString()} دج*
 
-غير تخرج في الطريق راح نبعثولك إشعار في الواتساب والـ SMS! 💚`;
-            const prepSms = `${getStoreName()}: مرحباً ${customerName}، طلبيتك ${trackingCode} قيد التحضير وسيتم شحنها إلى ${n.wilayaName} (${price} دج).`;
+غير تخرج في الطريق راح نبعثولك إشعار في الواتساب والـ SMS، شكراً لك ${honor}! 💚`;
+            const prepSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} قيد التحضير وسيتم شحنها إلى ${n.wilayaName} (${price} دج). شكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, prepWa, prepSms);
             if (sent.waOk || sent.smsOk) countSent++;
             await db.markSentOrder(trackingCode, 'PREPARING');
@@ -2592,16 +2598,15 @@ async function checkAndNotifyOrders() {
         if (n.isDelivered && !db.hasSentOrder(trackingCode, 'REVIEW')) {
             const storeLinkLine = storeUrl ? `\n🛍️ تصفح جديدنا دائماً عبر متجرنا:\n${storeUrl}\n` : '';
             const reviewMsg =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 🎉 تم تسليم طلبيتك رقم *${trackingCode}* بنجاح!
 
 نتمنى أن تكون الطلبية والخدمة قد نالت إعجابك 💚
 كيف كانت تجربتك معنا؟ ⭐⭐⭐⭐⭐
 ${storeLinkLine}
-إذا كان لديك أي استفسار أو ملحوظة، يسعدنا تواصلك معنا دائماً!
-شكراً لاختياركم متجرنا 🛍️`;
-            const reviewSms = `${getStoreName()}: مبروك! تم تسليم طلبيتك ${trackingCode} بنجاح. شكراً لثقتك بنا!`;
+شكراً لك ${honor} لاختيارك متجرنا، يسعدنا دائماً خدمتك! 🛍️`;
+            const reviewSms = `${getStoreName()}: مبروك ${honor} ${customerName}! تم تسليم طلبيتك ${trackingCode} بنجاح. شكراً لك ${honor}!`;
             const sent = await notifyCustomerBoth(customerPhone, reviewMsg, reviewSms);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`🌟 ✅ تم إرسال [التقييم واتساب+SMS]: ${customerName} (${customerPhone}) - ${trackingCode}`);
@@ -2626,7 +2631,7 @@ ${storeLinkLine}
         // 3) 📵 محاولة توصيل فاشلة / لم يرد -> رسالة مباشرة للزبون (واتساب + SMS)
         if (n.isTentative && !db.hasSentOrder(trackingCode, `TENTATIVE_${n.rawStatus}`)) {
             const tentativeMsg =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 📵 موزع شركة التوصيل *DHD Express* حاول يتصل بيك بخصوص طلبيتك رقم *${trackingCode}* وما قدرش يلحقك!
 
@@ -2634,9 +2639,9 @@ ${driverPhoneLine}📍 الولاية/العنوان: ${n.wilayaName} — ${city
 💰 المبلغ: ${price.toLocaleString()} دج
 
 يرجى إبقاء هاتفك قريباً منك والرد على المكالمة (أو إعادة الاتصال بالموزع) باش توصلك طلبيتك في أقرب وقت وما ترجعش للمصدر.
-شكراً لتفهمك 💚`;
-            const tentSms = `${getStoreName()}: مرحباً ${customerName}، الموزع اتصل بيك لطلبية ${trackingCode} ولم يجد رد${driverPhone ? ` (هاتف الموزع: ${driverPhone})` : ''}. يرجى الرد على الهاتف (${price} دج).`;
-            const tentVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. الموزع تاع دي إتش دي حاول يتصل بيك بخصوص طلبيتك وما قدرش يلحقك. عيشك خلي تليفونك قريب منك ورد على المكالمة باش توصلك طلبيتك اليوم.`;
+شكراً لك ${honor} لتفهمك 💚`;
+            const tentSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، الموزع اتصل بيك لطلبية ${trackingCode} ولم يجد رد${driverPhone ? ` (هاتف الموزع: ${driverPhone})` : ''}. يرجى الرد على الهاتف (${price} دج).`;
+            const tentVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. الموزع تاع دي إتش دي حاول يتصل بيك بخصوص طلبيتك وما قدرش يلحقك. عيشك خلي تليفونك قريب منك ورد على المكالمة، شكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, tentativeMsg, tentSms, tentVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد واتساب+SMS]: ${customerName} (${customerPhone}) - ${trackingCode}`);
@@ -2668,7 +2673,7 @@ ${driverPhoneLine}📍 الولاية/العنوان: ${n.wilayaName} — ${city
         // 5) 🏢 استلام من المكتب (Stop Desk) -> واتساب + SMS (اسم المكتب + الموقع + الولاية + الهاتف)
         if (n.isStopDesk && !n.isDelivered && !n.isReturn && !n.isCancelled && (n.isAtHub || n.isInDelivery) && !db.hasSentOrder(trackingCode, 'DESK')) {
             const customerMsg =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 🏢 طلبيتك رقم *${trackingCode}* وصلت وهي الآن متوفرة في *${officeName}*!
 
@@ -2680,9 +2685,9 @@ ${officeMapsLink}
 ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
 يرجى التوجه إلى المكتب الموضح أعلاه لاستلام طلبيتك.
-شكراً لثقتكم بنا 💚`;
-            const deskSms = `${getStoreName()}: طلبيتك ${trackingCode} وصلت إلى ${officeName} (${n.wilayaName}) - ${officeAddress}${officePhone ? ` هاتف: ${officePhone}` : ''}. المبلغ: ${price} دج. الموقع: ${officeMapsLink}`;
-            const deskVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. نبشرك بلي طلبيتك وصلت إلى مكتب دي إتش دي في ولاية ${n.wilayaName}. رانا بعثنالك عنوان المكتب والموقع في الميساج، تقدر تروح تستلمها وشكراً.`;
+شكراً لك ${honor} لثقتك بنا 💚`;
+            const deskSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} وصلت إلى ${officeName} (${n.wilayaName}) - ${officeAddress}${officePhone ? ` هاتف: ${officePhone}` : ''}. المبلغ: ${price} دج. الموقع: ${officeMapsLink}`;
+            const deskVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. نبشرك بلي طلبيتك وصلت إلى مكتب دي إتش دي في ولاية ${n.wilayaName}. رانا بعثنالك عنوان المكتب والموقع في الميساج، تقدر تروح تستلمها وشكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, customerMsg, deskSms, deskVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`🏢 ✅ تم إرسال [رسالة المكتب واتساب+SMS]: ${customerName} (${customerPhone})`);
@@ -2692,14 +2697,14 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
         // 6) 🚚 في الطريق إلى الولاية (vers_wilaya) -> واتساب + SMS
         if (!n.isStopDesk && n.isToWilaya && !db.hasSentOrder(trackingCode, 'TO_WILAYA')) {
             const wilayaMsg =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 🚚 طلبيتك رقم *${trackingCode}* راهي الآن في الطريق إلى ولايتك (*${n.wilayaName}*) مع شركة *DHD Express*!
 
 💰 المبلغ المستحق عند الاستلام: *${price.toLocaleString()} دج*
 
-غير توصل لمركز التوزيع ويخرج معاك الموزع راح نبعثولك إشعار ثاني! 💚`;
-            const wilayaSms = `${getStoreName()}: طلبيتك ${trackingCode} في الطريق إلى ولاية ${n.wilayaName} (${price} دج).`;
+غير توصل لمركز التوزيع ويخرج معاك الموزع راح نبعثولك إشعار ثاني، شكراً لك ${honor}! 💚`;
+            const wilayaSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} في الطريق إلى ولاية ${n.wilayaName} (${price} دج).`;
             const sent = await notifyCustomerBoth(customerPhone, wilayaMsg, wilayaSms);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`🚚 ✅ تم إرسال [في الطريق للولاية واتساب+SMS]: ${customerName} (${customerPhone})`);
@@ -2709,16 +2714,16 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
         // 7) 📍 وصول الطلبية لمركز الطرود بالولاية -> واتساب + SMS
         if (!n.isStopDesk && n.isAtHub && !db.hasSentOrder(trackingCode, 'ARRIVED_WILAYA')) {
             const hubMsg =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 📍 طلبيتك رقم *${trackingCode}* وصلت الآن إلى مركز التوزيع بولايتك (*${n.wilayaName}*)!
 
 قريباً جداً راح يتصل بيك الموزع لتسليم الطلبية.
 💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
-يرجى إبقاء هاتفك قريباً منك، شكراً لثقتكم بنا 💚`;
-            const hubSms = `${getStoreName()}: طلبيتك ${trackingCode} وصلت إلى ولاية ${n.wilayaName} (${officeAddress}) وسيتصل بك الموزع قريباً (${price} دج).`;
-            const hubVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. طلبيتك وصلت الآن لمركز التوزيع في ولاية ${n.wilayaName}، وقريب جداً راح يتصل بيك الموزع لتسليمها.`;
+يرجى إبقاء هاتفك قريباً منك، شكراً لك ${honor}! 💚`;
+            const hubSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} وصلت إلى ولاية ${n.wilayaName} (${officeAddress}) وسيتصل بك الموزع قريباً (${price} دج).`;
+            const hubVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. طلبيتك وصلت الآن لمركز التوزيع في ولاية ${n.wilayaName}، وقريب جداً راح يتصل بيك الموزع لتسليمها، شكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, hubMsg, hubSms, hubVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`📍 ✅ تم إرسال [وصول لمركز الولاية واتساب+SMS]: ${customerName} (${customerPhone})`);
@@ -2728,18 +2733,18 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
         // 8) 🚗 خروج الطلبية للتوصيل المنزلي مع الموزع (en_livraison) -> واتساب + SMS (اسم ورقم الموزع)
         if (!n.isStopDesk && n.isInDelivery && !db.hasSentOrder(trackingCode, 'HOME')) {
             const customerMsg =
-`مرحباً ${customerName} 👋
+`مرحباً ${honor} ${customerName} 👋
 
 🚗 طلبيتك رقم *${trackingCode}* هي الآن *قيد التوصيل إلى منزلك* مع موزع شركة DHD Express!
 
 ${driverPhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city}
 💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
-يرجى التواصل مع الموزع وإبقاء الهاتف قريباً منكم لاستلام الطلبية.
-شكراً لثقتكم بنا 💚`;
+يرجى التواصل مع الموزع وإبقاء الهاتف قريباً منك لاستلام الطلبية.
+شكراً لك ${honor} لثقتك بنا 💚`;
             const driverSmsPart = driverPhone ? ` الموزع: ${driverName || 'المندوب'} (${driverPhone}).` : '';
-            const homeSms = `${getStoreName()}: طلبيتك ${trackingCode} قيد التوصيل للبيت اليوم بـ ${n.wilayaName} (${price} دج).${driverSmsPart}`;
-            const homeVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. طلبيتك اليوم راهي خارجة للتوصيل إلى منزلك في ولاية ${n.wilayaName}. رانا بعثنالك رقم الموزع في الميساج، يرجى الرد على هاتفك لاستلام الطلبية وشكراً.`;
+            const homeSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} قيد التوصيل للبيت اليوم بـ ${n.wilayaName} (${price} دج).${driverSmsPart} شكراً لك ${honor}.`;
+            const homeVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. طلبيتك اليوم راهي خارجة للتوصيل إلى منزلك في ولاية ${n.wilayaName}. رانا بعثنالك رقم الموزع في الميساج، يرجى الرد على هاتفك لاستلام الطلبية وشكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, customerMsg, homeSms, homeVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`🚗 ✅ تم إرسال [توصيل منزلي واتساب+SMS]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
