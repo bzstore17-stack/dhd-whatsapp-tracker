@@ -108,9 +108,9 @@ async function sendToAdmins(text) {
 
 async function sendCustomerSMS(phone, text) {
     const token = process.env.TRACCAR_SMS_TOKEN || config.traccar_sms_token;
-    if (!token || !phone) return;
+    if (!token || !phone) return { ok: false, error: 'SMS غير مضبوط' };
     const norm = db.normalizePhoneDigits(phone);
-    if (!norm) return;
+    if (!norm) return { ok: false, error: 'رقم الهاتف غير صالح' };
     const clean = `+${norm}`;
     try {
         await axios.post('https://www.traccar.org/sms/', { to: clean, message: text }, {
@@ -118,8 +118,10 @@ async function sendCustomerSMS(phone, text) {
             timeout: 10000
         });
         console.log(`📩 ✅ تم إرسال SMS إلى ${clean}`);
+        return { ok: true, to: clean };
     } catch (e) {
         console.error(`⚠️ تعذر إرسال SMS إلى ${clean}:`, e.message);
+        return { ok: false, error: e.message };
     }
 }
 
@@ -190,7 +192,7 @@ function getPublicBaseUrl() {
     return String(process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'https://dhd-whatsapp-tracker.onrender.com').replace(/\/+$/, '');
 }
 
-// ===== معالجة طلبيات شوبيفاي (تأكيد واتساب -> إرسال DHD) =====
+// ===== معالجة طلبيات شوبيفاي (تأكيد واتساب -> SMS إذا ما عندوش واتساب -> إرسال DHD) =====
 async function sendOrderConfirmationWhatsApp(order) {
     const waId = formatWhatsAppNumber(order.phone);
     if (!waId) return { ok: false, error: 'رقم الهاتف غير صالح' };
@@ -201,11 +203,55 @@ async function sendOrderConfirmationWhatsApp(order) {
     }
     const confirmUrl = `${getPublicBaseUrl()}/confirm/${order.confirmToken}`;
 
+    // فحص هل الزبون يملك حساب واتساب فعلاً
+    let hasWhatsApp = true;
+    try {
+        if (typeof sock.onWhatsApp === 'function') {
+            const check = await sock.onWhatsApp(waId);
+            if (Array.isArray(check) && check.length > 0 && check[0]?.exists === false) {
+                hasWhatsApp = false;
+            } else if (Array.isArray(check) && check.length === 0) {
+                hasWhatsApp = false;
+            }
+        }
+    } catch (e) {
+        console.warn('⚠️ تعذر فحص واتساب الزبون:', e.message);
+    }
+
+    if (!hasWhatsApp) {
+        const itemsTxt = (order.items || []).map((i) => `${i.name} x${i.qty}`).join(', ');
+        const smsText = `${getStoreName()}: مرحباً ${order.customerName}، استلمنا طلبيتك ${order.shopifyOrderName || order.reference} (${itemsTxt}) بمبلغ ${Math.round(Number(order.totalAmount) || 0)} دج. لتأكيد الطلبية اضغط: ${confirmUrl}`;
+        const smsRes = await sendCustomerSMS(order.phone, smsText);
+
+        order.noWhatsApp = true;
+        order.smsSent = Boolean(smsRes.ok);
+        order.confirmAttempts = (Number(order.confirmAttempts) || 0) + 1;
+        order.lastConfirmSentAt = new Date().toISOString();
+        order.updatedAt = order.lastConfirmSentAt;
+        order.history = [
+            ...(order.history || []),
+            {
+                at: order.lastConfirmSentAt,
+                event: smsRes.ok
+                    ? 'الزبون لا يملك واتساب — تم إرسال رسالة تأكيد عبر SMS'
+                    : `الزبون لا يملك واتساب (تعذر SMS: ${smsRes.error || 'خطأ'})`
+            }
+        ];
+        await db.upsert('shopify_orders', order);
+
+        await sendToAdmins(
+            `📵 *تنبيه: هذا الزبون ما عندوش واتساب!*\n\n👤 الزبون: *${order.customerName}* (${order.phone})\n📦 الطلب: *${order.shopifyOrderName || order.reference}*\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n${smsRes.ok ? '📩 *تم إرسال له رسالة تأكيد في الـ SMS بنجاح.*' : `⚠️ *تعذر إرسال الـ SMS:* ${smsRes.error || 'تحقق من خدمة SMS'}`}`
+        ).catch(() => {});
+
+        return { ok: false, noWhatsApp: true, smsSent: Boolean(smsRes.ok), error: 'الزبون لا يملك واتساب — تم الإرسال عبر SMS' };
+    }
+
     const msgText = buildConfirmationMessage(order, getStoreName());
     await sendWhatsAppMessage(waId, msgText);
     const secondMsg = buildSecondConfirmButtonMessage(order, confirmUrl);
     await sendWhatsAppMessage(waId, secondMsg);
 
+    order.noWhatsApp = false;
     order.confirmAttempts = (Number(order.confirmAttempts) || 0) + 1;
     order.lastConfirmSentAt = new Date().toISOString();
     order.updatedAt = new Date().toISOString();
@@ -320,10 +366,12 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
 
     const shouldSendWa = sendWaOverride !== null ? sendWaOverride : Boolean(appSettings.autoConfirmMessage);
     let waSent = false;
+    let smsFallbackSent = false;
     if (shouldSendWa) {
         try {
             const res = await sendOrderConfirmationWhatsApp(order);
-            waSent = res.ok;
+            waSent = Boolean(res.ok);
+            smsFallbackSent = Boolean(res.noWhatsApp && res.smsSent);
         } catch (e) {
             console.error('⚠️ تعذر إرسال رسالة تأكيد شوبيفاي:', e.message);
         }
@@ -336,11 +384,17 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
         ).catch(() => {});
     }
 
+    const deliveryStatusLine = waSent
+        ? '📨 تم إرسال رسالة التأكيد للزبون في الواتساب.'
+        : (smsFallbackSent
+            ? '📩 الزبون بدون واتساب — تم إرسال رسالة التأكيد عبر SMS.'
+            : '⏳ بانتظار إرسال رسالة التأكيد.');
+
     await sendToAdmins(
-        `🛒 *طلبية جديدة من شوبيفاي!*\n\n📦 الرقم: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune} (${order.stopDesk ? 'مكتب' : 'منزل'})\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*${bl ? `\n🚨 *انتبه! الزبون عندو ${bl.returnCount} روتور سابق!*` : ''}${dupMatch ? `\n🔁 *تنبيه: طلبية مكررة مطابقة لـ ${order.duplicateOf}*` : ''}\n${waSent ? '📨 تم إرسال رسالة التأكيد للزبون في الواتساب.' : '⏳ بانتظار إرسال رسالة التأكيد.'}`
+        `🛒 *طلبية جديدة من شوبيفاي!*\n\n📦 الرقم: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune} (${order.stopDesk ? 'مكتب' : 'منزل'})\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*${bl ? `\n🚨 *انتبه! الزبون عندو ${bl.returnCount} روتور سابق!*` : ''}${dupMatch ? `\n🔁 *تنبيه: طلبية مكررة مطابقة لـ ${order.duplicateOf}*` : ''}\n${deliveryStatusLine}`
     ).catch(() => {});
 
-    return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent };
+    return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent, smsFallbackSent };
 }
 
 async function handleIncomingDraftOrder(draftPayload) {

@@ -601,6 +601,7 @@ function renderOrders() {
       const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
       const riskBadge = o.blacklistWarning ? '<div class="badge badge-red" style="margin-top:4px">⚠️ روتور سابق</div>' : '';
       const dupBadge = o.duplicateWarning ? `<div class="badge badge-red" style="margin-top:4px">🔁 طلبية مكررة (${esc(o.duplicateOf || 'نفس الزبون')})</div>` : '';
+      const noWaBadge = o.noWhatsApp ? `<div class="badge badge-amber" style="margin-top:4px">${o.smsSent ? '📵 بدون واتساب (أُرسل SMS)' : '📵 بدون واتساب'}</div>` : '';
       const errNote = o.dhdError ? `<div class="text-red" style="font-size:11px;margin-top:3px">${esc(o.dhdError)}</div>` : '';
       const schedText = o.deliverySchedule || o.customStatusNote || '';
       const oid = esc(o._id);
@@ -629,7 +630,7 @@ function renderOrders() {
         <td>
           <b>${esc(o.customerName)}</b>
           <div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>
-          ${riskBadge}${dupBadge}
+          ${riskBadge}${dupBadge}${noWaBadge}
         </td>
         <td>
           ${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div>
