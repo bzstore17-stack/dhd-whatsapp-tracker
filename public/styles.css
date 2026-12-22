@@ -859,24 +859,30 @@ dialog.modal::backdrop {
   inset-inline: 0;
   background: rgba(11, 20, 36, 0.96);
   border-top: 1px solid var(--border);
-  padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
   z-index: 100;
   backdrop-filter: blur(10px);
+  overflow-x: auto;
+  gap: 4px;
+  scrollbar-width: none;
 }
+.mobile-nav::-webkit-scrollbar { display: none; }
 
 .mobile-nav button {
-  flex: 1;
+  flex: 1 0 auto;
+  min-width: 56px;
   background: transparent;
   border: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 4px 2px;
+  padding: 4px 6px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .mobile-nav button.active { color: var(--accent); }

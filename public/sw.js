@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bz-store-pwa-v1';
+const CACHE_NAME = 'bz-store-pwa-v2';
 const APP_SHELL = [
   '/',
   '/styles.css',
