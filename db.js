@@ -17,6 +17,7 @@ const COLLECTIONS = [
     'ad_campaigns',
     'blacklist',
     'activity_logs',
+    'partner_ledger',
     'settings'
 ];
 
@@ -176,6 +177,10 @@ async function getSettings(defaults = {}) {
         shopifyStoreDomain: 'bz-store-8167.myshopify.com',
         shopifyAdminToken: '',
         autoRecoverDrafts: true,
+        telegramBotToken: '',
+        telegramGroupId: '',
+        telegramPartner1UserId: '',
+        telegramPartner2UserId: '',
         staffUsers: [],
         ...defaults,
         ...(doc || {})

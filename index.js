@@ -11,6 +11,7 @@ const db = require('./db');
 const dhd = require('./dhd');
 const metaAds = require('./metaAds');
 const googleSheets = require('./googleSheets');
+const telegramBot = require('./telegramBot');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
@@ -635,7 +636,7 @@ _(وإذا حاب تلغيها أرسل كلمة *إلغاء*)_`;
 
 async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
     const isStaffOnly = sessionUser && sessionUser.role === 'confirm_only';
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -644,7 +645,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         db.list('dhd_settlements'),
         db.list('ad_campaigns'),
         db.list('blacklist'),
-        db.list('activity_logs')
+        db.list('activity_logs'),
+        db.list('partner_ledger')
     ]);
 
     const summary = computeFinancialSummary({
@@ -689,6 +691,7 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         shopifyStoreDomain: isStaffOnly ? '' : (appSettings.shopifyStoreDomain || 'bz-store-8167.myshopify.com'),
         shopifyAdminConfigured: Boolean(appSettings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN),
         autoRecoverDrafts: appSettings.autoRecoverDrafts !== false,
+        telegramBotConfigured: Boolean(telegramBot.getTelegramToken(appSettings, config)),
         staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, role: u.role || 'confirm_only', createdAt: u.createdAt }))
     };
 
@@ -696,6 +699,11 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         .slice()
         .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0))
         .slice(0, 50);
+
+    const sortedPartnerLedger = partnerLedger
+        .slice()
+        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    const partnerLedgerSummary = telegramBot.computePartnerLedgerSummary(sortedPartnerLedger, appSettings);
 
     return {
         userRole: sessionUser?.role || 'admin',
@@ -732,7 +740,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         dhdSettlements: isStaffOnly ? [] : dhdSettlements,
         adCampaigns: isStaffOnly ? [] : adCampaigns,
         blacklist,
-        activityLogs: isStaffOnly ? [] : sortedActivity
+        activityLogs: isStaffOnly ? [] : sortedActivity,
+        partnerLedger: isStaffOnly ? [] : sortedPartnerLedger,
+        partnerLedgerSummary: isStaffOnly ? null : partnerLedgerSummary
     };
 }
 
@@ -795,6 +805,29 @@ const server = http.createServer(async (req, res) => {
                 await handleIncomingDraftOrder(payload);
             } catch (e) {
                 console.error('❌ خطأ معالجة Draft Order:', e.message);
+            }
+            return;
+        }
+
+        // 🤖 Telegram Webhook لبوت "شراكة عمل"
+        if (pathname === '/webhooks/telegram' && req.method === 'POST') {
+            const rawBody = await readRawBody(req);
+            res.writeHead(200, { 'Content-Type': 'text/plain' });
+            res.end('OK');
+            try {
+                const update = JSON.parse(rawBody.toString('utf8'));
+                const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+                await telegramBot.handleTelegramUpdate(update, {
+                    appSettings,
+                    config,
+                    geminiKey,
+                    saveSettingsFn: async (patch) => {
+                        appSettings = await db.saveSettings(patch);
+                        return appSettings;
+                    }
+                });
+            } catch (e) {
+                console.error('⚠️ خطأ Telegram Webhook:', e.message);
             }
             return;
         }
@@ -1005,7 +1038,7 @@ const server = http.createServer(async (req, res) => {
                 return sendJson(res, 401, { error: 'مطلوب تسجيل الدخول' });
             }
             if (sessionUser.role === 'confirm_only') {
-                const staffRestricted = ['/api/expenses', '/api/capital', '/api/dhd-settlements', '/api/ad-campaigns', '/api/meta-ads', '/api/settings', '/api/staff', '/api/backup.json', '/api/google-sheets', '/api/agents/accounting'];
+                const staffRestricted = ['/api/expenses', '/api/capital', '/api/dhd-settlements', '/api/ad-campaigns', '/api/meta-ads', '/api/settings', '/api/staff', '/api/backup.json', '/api/google-sheets', '/api/agents/accounting', '/api/partner-ledger', '/api/telegram'];
                 if (staffRestricted.some((p) => pathname.startsWith(p))) {
                     return sendJson(res, 403, { error: 'هذا القسم مخصص للأدمن فقط' });
                 }
@@ -1602,6 +1635,9 @@ const server = http.createServer(async (req, res) => {
             if (b.shopifyStoreDomain !== undefined) patch.shopifyStoreDomain = String(b.shopifyStoreDomain || '').trim();
             if (b.shopifyAdminToken !== undefined && String(b.shopifyAdminToken).trim()) patch.shopifyAdminToken = String(b.shopifyAdminToken).trim();
             if (b.autoRecoverDrafts !== undefined) patch.autoRecoverDrafts = Boolean(b.autoRecoverDrafts);
+            if (b.telegramBotToken !== undefined && String(b.telegramBotToken).trim()) {
+                patch.telegramBotToken = String(b.telegramBotToken).trim();
+            }
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
             }
@@ -1615,7 +1651,64 @@ const server = http.createServer(async (req, res) => {
                 patch.metaCurrencyRate = Math.max(1, Number(b.metaCurrencyRate) || 245);
             }
             appSettings = await db.saveSettings(patch);
+            if (patch.telegramBotToken) {
+                await telegramBot.initTelegramWebhook(patch.telegramBotToken, getPublicBaseUrl());
+            }
             await logActivity('الإدارة', 'تحديث إعدادات النظام', patch.storeName);
+            return sendJson(res, 200, { ok: true });
+        }
+
+        // 🤝 دفتر الشركاء (شراكة عمل - تيليجرام + الموقع)
+        const tgFileMatch = pathname.match(/^\/api\/telegram\/file\/([^/]+)$/);
+        if (tgFileMatch && req.method === 'GET') {
+            const tgTok = telegramBot.getTelegramToken(appSettings, config);
+            if (!tgTok) return sendJson(res, 400, { error: 'توكن تيليجرام غير مضبوط' });
+            const f = await telegramBot.downloadTelegramFile(tgTok, decodeURIComponent(tgFileMatch[1]));
+            res.writeHead(200, { 'Content-Type': f.contentType || 'image/jpeg' });
+            return res.end(f.buffer);
+        }
+
+        if (pathname === '/api/partner-ledger' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const partnerKey = b.partnerKey === 'partner2' ? 'partner2' : 'partner1';
+            const partnerName = partnerKey === 'partner2' ? (appSettings.partner2Name || 'مصطفى إبراهيمي') : (appSettings.partner1Name || 'زينو بوزكري');
+            const entry = {
+                _id: db.genId('led'),
+                partnerKey,
+                partnerName,
+                type: ['transfer', 'usd_purchase', 'expense', 'capital_in', 'withdrawal', 'settlement'].includes(b.type) ? b.type : 'expense',
+                amountDzd: Math.max(0, Math.round(Number(b.amountDzd) || 0)),
+                amountUsd: Math.max(0, Number(b.amountUsd) || 0),
+                description: String(b.description || '').trim() || 'عملية مالية',
+                photoFileId: '',
+                status: 'confirmed',
+                confirmedBy: actor,
+                confirmedAt: new Date().toISOString(),
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('partner_ledger', entry);
+            await logActivity(actor, 'إضافة عملية في دفتر الشركاء', `${entry.partnerName}: ${entry.amountDzd} دج`);
+            return sendJson(res, 200, { ok: true, entry });
+        }
+
+        const ledConfirmMatch = pathname.match(/^\/api\/partner-ledger\/([^/]+)\/confirm$/);
+        if (ledConfirmMatch && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const entry = await db.get('partner_ledger', decodeURIComponent(ledConfirmMatch[1]));
+            if (!entry) return sendJson(res, 404, { error: 'العملية غير موجودة' });
+            entry.status = 'confirmed';
+            entry.confirmedBy = actor;
+            entry.confirmedAt = new Date().toISOString();
+            await db.upsert('partner_ledger', entry);
+            await logActivity(actor, 'تأكيد عملية شريك', `${entry.description} (${entry.amountDzd} دج)`);
+            return sendJson(res, 200, { ok: true, entry });
+        }
+
+        const ledDelMatch = pathname.match(/^\/api\/partner-ledger\/([^/]+)$/);
+        if (ledDelMatch && req.method === 'DELETE') {
+            await db.remove('partner_ledger', decodeURIComponent(ledDelMatch[1]));
             return sendJson(res, 200, { ok: true });
         }
 
@@ -2538,6 +2631,10 @@ async function bootstrap() {
     if (initialOrders) {
         cachedOrders = initialOrders;
         console.log(`📦 تم تحميل ${cachedOrders.length} طلبية من DHD للوحة التحكم.`);
+    }
+    const tgTok = telegramBot.getTelegramToken(appSettings, config);
+    if (tgTok) {
+        await telegramBot.initTelegramWebhook(tgTok, getPublicBaseUrl());
     }
     if (process.env.DISABLE_WHATSAPP !== '1') {
         await startWhatsApp();

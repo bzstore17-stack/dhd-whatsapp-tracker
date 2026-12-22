@@ -87,6 +87,26 @@ async function sendLiveNotification(title, body, url = '/#orders', soundKind = '
 async function toggleAlertsAndTest() {
   alertsEnabled = !alertsEnabled;
   localStorage.setItem('bz_alerts_enabled', alertsEnabled ? '1' : '0');
+  document.getElementById('partnerLedgerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/partner-ledger', {
+        method: 'POST',
+        body: JSON.stringify({
+          partnerKey: document.getElementById('plPartnerKey').value,
+          type: document.getElementById('plType').value,
+          amountDzd: Number(document.getElementById('plDzd').value) || 0,
+          amountUsd: Number(document.getElementById('plUsd').value) || 0,
+          description: document.getElementById('plDesc').value.trim()
+        })
+      });
+      document.getElementById('partnerLedgerForm').reset();
+      closeModal('partnerLedgerModal');
+      toast('✅ تم توثيق العملية في دفتر الشركاء');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
   document.getElementById('staffForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -895,14 +915,85 @@ function renderSettingsAndBlacklist() {
 
 function applyRolePermissions() {
   const isStaffOnly = state.dashboard?.userRole === 'confirm_only';
-  ['inventory', 'finance', 'settings'].forEach((v) => {
+  ['inventory', 'finance', 'partners', 'settings'].forEach((v) => {
     document.querySelectorAll(`[data-view="${v}"]`).forEach((btn) => {
       btn.style.display = isStaffOnly ? 'none' : '';
     });
   });
-  if (isStaffOnly && ['inventory', 'finance', 'settings'].includes(window.location.hash.replace('#', ''))) {
+  if (isStaffOnly && ['inventory', 'finance', 'partners', 'settings'].includes(window.location.hash.replace('#', ''))) {
     switchView('orders');
   }
+}
+
+function renderPartnerLedger() {
+  const list = state.dashboard?.partnerLedger || [];
+  const sum = state.dashboard?.partnerLedgerSummary;
+  const kpiBox = document.getElementById('partnerLedgerKpis');
+  const tbody = document.getElementById('partnerLedgerBody');
+  const cnt = document.getElementById('partnerLedgerCount');
+  if (!kpiBox || !tbody) return;
+  if (cnt) cnt.textContent = list.length;
+
+  if (sum) {
+    kpiBox.innerHTML = `
+      <div class="kpi-card" style="--kpi-color:#22c55e">
+        <div class="kpi-label"><span>${esc(sum.partner1.name)} (صافي المساهمة)</span><span>👤</span></div>
+        <div class="kpi-value">${fmtMoney(sum.p1Net)}</div>
+        <div class="kpi-sub">رأس مال: ${fmtMoney(sum.partner1.capitalIn)} • مصاريف/دولار: ${fmtMoney(sum.partner1.expensesPaid)}</div>
+      </div>
+      <div class="kpi-card" style="--kpi-color:#38bdf8">
+        <div class="kpi-label"><span>${esc(sum.partner2.name)} (صافي المساهمة)</span><span>👤</span></div>
+        <div class="kpi-value">${fmtMoney(sum.p2Net)}</div>
+        <div class="kpi-sub">رأس مال: ${fmtMoney(sum.partner2.capitalIn)} • مصاريف/دولار: ${fmtMoney(sum.partner2.expensesPaid)}</div>
+      </div>
+      <div class="kpi-card" style="--kpi-color:#f59e0b">
+        <div class="kpi-label"><span>⚖️ تصفية الحساب بين الشريكين</span><span>🤝</span></div>
+        <div class="kpi-value" style="font-size:17px;line-height:1.4">${esc(sum.balanceSummary)}</div>
+        <div class="kpi-sub">مؤكدة: ${sum.confirmedCount} • بانتظار الموافقة: ${sum.pendingCount}</div>
+      </div>
+      <div class="kpi-card" style="--kpi-color:#a78bfa">
+        <div class="kpi-label"><span>💵 إجمالي الدولار والمصاريف</span><span>📊</span></div>
+        <div class="kpi-value">${sum.totalUsdVolume} $</div>
+        <div class="kpi-sub">مصاريف موثقة: ${fmtMoney(sum.totalExpensesDzd)}</div>
+      </div>
+    `;
+  }
+
+  const typeLabels = {
+    transfer: '🤝 تسليم مال',
+    usd_purchase: '💵 شراء دولار',
+    expense: '💸 مصاريف',
+    capital_in: '🏦 إيداع رأس مال',
+    withdrawal: '📤 سحب شريك',
+    settlement: '📥 دخول أموال'
+  };
+
+  tbody.innerHTML = list.length === 0
+    ? '<tr><td colspan="9" class="empty">لا توجد عمليات مسجلة بعد — أضف البوت في قروب تيليجرام "شراكة عمل" واكتب /start!</td></tr>'
+    : list.map((e) => {
+      const photoCell = e.photoFileId
+        ? `<a href="/api/telegram/file/${encodeURIComponent(e.photoFileId)}" target="_blank" class="btn btn-sm btn-info">🖼️ عرض الدليل</a>`
+        : '<span class="text-muted">—</span>';
+      const statusCell = e.status === 'confirmed'
+        ? `<span class="badge badge-green">✅ مؤكد (${esc(e.confirmedBy || 'الطرفين')})</span>`
+        : `<span class="badge badge-amber">⏳ بانتظار موافقة الشريك</span>`;
+      const actions = [];
+      if (e.status !== 'confirmed') {
+        actions.push(`<button class="btn btn-sm btn-primary" onclick="confirmPartnerLedger('${esc(e._id)}')">✅ موافق</button>`);
+      }
+      actions.push(`<button class="btn btn-sm btn-danger" onclick="deletePartnerLedger('${esc(e._id)}')">🗑️</button>`);
+      return `<tr>
+        <td class="text-muted">${fmtDate(e.createdAt)}</td>
+        <td><b>${esc(e.partnerName)}</b></td>
+        <td><span class="badge badge-blue">${typeLabels[e.type] || esc(e.type)}</span></td>
+        <td><b>${fmtMoney(e.amountDzd)}</b></td>
+        <td>${e.amountUsd > 0 ? `<b>${e.amountUsd} $</b>` : '-'}</td>
+        <td>${esc(e.description)}</td>
+        <td>${photoCell}</td>
+        <td>${statusCell}</td>
+        <td><div class="actions-cell">${actions.join('')}</div></td>
+      </tr>`;
+    }).join('');
 }
 
 function renderAll() {
@@ -913,6 +1004,7 @@ function renderAll() {
   renderOrders();
   renderInventory();
   renderFinance();
+  renderPartnerLedger();
   renderSettingsAndBlacklist();
 }
 
@@ -1101,6 +1193,23 @@ function fillWaTemplate(kind) {
     address: `مرحباً ${o.customerName} 👋\nبخصوص طلبيتك رقم *${num}* (${o.wilaya} - ${o.commune})، يرجى تأكيد العنوان الدقيق لتسريع التوصيل مع الموزع! 💚`
   };
   document.getElementById('waChatMsg').value = templates[kind] || '';
+}
+
+async function confirmPartnerLedger(id) {
+  try {
+    await api(`/api/partner-ledger/${encodeURIComponent(id)}/confirm`, { method: 'POST' });
+    toast('✅ تم تأكيد وتوثيق العملية');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deletePartnerLedger(id) {
+  if (!confirm('حذف هذه العملية من دفتر الشركاء؟')) return;
+  try {
+    await api(`/api/partner-ledger/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم الحذف');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function syncShopifyDraftsNow(btn) {
@@ -1657,6 +1766,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
     if (shAdm) body.shopifyAdminToken = shAdm;
+    const tgTok = document.getElementById('setTelegramBotToken')?.value.trim();
+    if (tgTok) body.telegramBotToken = tgTok;
     const pin = document.getElementById('setPin').value.trim();
     if (pin) body.dashboardPin = pin;
     const metaTok = document.getElementById('setMetaAdsToken').value.trim();
@@ -1667,7 +1778,28 @@ document.addEventListener('DOMContentLoaded', async () => {
       await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
       document.getElementById('setPin').value = '';
       document.getElementById('setMetaAdsToken').value = '';
+      if (document.getElementById('setTelegramBotToken')) document.getElementById('setTelegramBotToken').value = '';
       toast('✅ تم حفظ الإعدادات');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('partnerLedgerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/partner-ledger', {
+        method: 'POST',
+        body: JSON.stringify({
+          partnerKey: document.getElementById('plPartnerKey').value,
+          type: document.getElementById('plType').value,
+          amountDzd: Number(document.getElementById('plDzd').value) || 0,
+          amountUsd: Number(document.getElementById('plUsd').value) || 0,
+          description: document.getElementById('plDesc').value.trim()
+        })
+      });
+      document.getElementById('partnerLedgerForm').reset();
+      closeModal('partnerLedgerModal');
+      toast('✅ تم توثيق العملية في دفتر الشركاء');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });
