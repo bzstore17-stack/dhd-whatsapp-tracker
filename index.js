@@ -2456,7 +2456,26 @@ function getStockSummary(orders) {
     return summary;
 }
 
-// ✅ فحص كل طلبيات DHD وإرسال إشعارات المراحل الجديدة (مع منع التكرار في MongoDB + إرجاع المخزون + Blacklist)
+async function notifyCustomerBoth(phone, waText, smsText) {
+    let waOk = false;
+    let smsOk = false;
+    if (phone && waText && isConnected) {
+        const waId = formatWhatsAppNumber(phone);
+        if (waId) {
+            try {
+                await sendWhatsAppMessage(waId, waText);
+                waOk = true;
+            } catch (e) {}
+        }
+    }
+    if (phone && smsText) {
+        const r = await sendCustomerSMS(phone, smsText).catch(() => ({ ok: false }));
+        smsOk = Boolean(r && r.ok);
+    }
+    return { waOk, smsOk };
+}
+
+// ✅ فحص كل طلبيات DHD وإرسال إشعارات المراحل الجديدة (واتساب + SMS في نفس الوقت)
 async function checkAndNotifyOrders() {
     console.log(`[${new Date().toLocaleTimeString()}] 🔍 جاري فحص الطلبيات من DHD Express...`);
     const orders = await dhd.fetchAllDhdOrders(config);
@@ -2484,14 +2503,31 @@ async function checkAndNotifyOrders() {
         const driverPhoneLine = driverPhone ? `👤 الموزع: *${driverName || 'المندوب'}*\n📞 هاتف الموزع: *${driverPhone}*\n` : '';
 
         const deskInfo = order.desk_details || {};
+        const officeName = deskInfo.hub_name || deskInfo.name || `مكتب DHD Express - ${n.wilayaName}`;
         const officeAddress = deskInfo.hub_location_adresse || `مكتب DHD Express بـ ${city}`;
         const officePhone = deskInfo.hub_location_phone || driverPhone;
-        const officeMapsLink = deskInfo.hub_location_map || `https://www.google.com/maps/search/DHD+Express+${encodeURIComponent(city)}`;
+        const officeMapsLink = deskInfo.hub_location_map || `https://www.google.com/maps/search/DHD+Express+${encodeURIComponent(n.wilayaName + ' ' + city)}`;
         const officePhoneLine = officePhone ? `📞 هاتف المكتب للتواصل: *${officePhone}*\n` : '';
 
         console.log(`🔎 [${trackingCode}] status="${n.rawStatus}" (${n.key}) | stopDesk=${n.isStopDesk} | phone=${customerPhone} | delivered=${n.isDelivered}`);
 
-        // 1) ✅ تم التسليم -> رسالة التقييم للزبون
+        // 0) 📦 قيد التحضير (preparing) -> واتساب + SMS
+        if (n.key === 'preparing' && !db.hasSentOrder(trackingCode, 'PREPARING')) {
+            const prepWa =
+`مرحباً ${customerName} 👋
+
+📦 طلبيتك رقم *${trackingCode}* من متجر *${getStoreName()}* راهي الآن *قيد التحضير والتغليف*!
+📍 الوجهة: *${n.wilayaName}* — ${city}
+💰 المبلغ عند الاستلام: *${price.toLocaleString()} دج*
+
+غير تخرج في الطريق راح نبعثولك إشعار في الواتساب والـ SMS! 💚`;
+            const prepSms = `${getStoreName()}: مرحباً ${customerName}، طلبيتك ${trackingCode} قيد التحضير وسيتم شحنها إلى ${n.wilayaName} (${price} دج).`;
+            const sent = await notifyCustomerBoth(customerPhone, prepWa, prepSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            await db.markSentOrder(trackingCode, 'PREPARING');
+        }
+
+        // 1) ✅ تم التسليم -> رسالة التقييم للزبون (واتساب + SMS)
         if (n.isDelivered && !db.hasSentOrder(trackingCode, 'REVIEW')) {
             const storeLinkLine = storeUrl ? `\n🛍️ تصفح جديدنا دائماً عبر متجرنا:\n${storeUrl}\n` : '';
             const reviewMsg =
@@ -2504,11 +2540,10 @@ async function checkAndNotifyOrders() {
 ${storeLinkLine}
 إذا كان لديك أي استفسار أو ملحوظة، يسعدنا تواصلك معنا دائماً!
 شكراً لاختياركم متجرنا 🛍️`;
-            if (customerPhone) {
-                const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await sendWhatsAppMessage(waId, reviewMsg); countSent++; }
-                console.log(`🌟 ✅ تم إرسال [التقييم]: ${customerName} (${customerPhone}) - ${trackingCode}`);
-            }
+            const reviewSms = `${getStoreName()}: مبروك! تم تسليم طلبيتك ${trackingCode} بنجاح. شكراً لثقتك بنا!`;
+            const sent = await notifyCustomerBoth(customerPhone, reviewMsg, reviewSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            console.log(`🌟 ✅ تم إرسال [التقييم واتساب+SMS]: ${customerName} (${customerPhone}) - ${trackingCode}`);
             await db.markSentOrder(trackingCode, 'REVIEW');
         }
 
@@ -2527,26 +2562,22 @@ ${storeLinkLine}
             await db.markSentOrder(trackingCode, 'DELIVERED_ADMIN');
         }
 
-        // 3) 📵 محاولة توصيل فاشلة / لم يرد -> رسالة مباشرة للزبون
+        // 3) 📵 محاولة توصيل فاشلة / لم يرد -> رسالة مباشرة للزبون (واتساب + SMS)
         if (n.isTentative && !db.hasSentOrder(trackingCode, `TENTATIVE_${n.rawStatus}`)) {
             const tentativeMsg =
 `مرحباً ${customerName} 👋
 
 📵 موزع شركة التوصيل *DHD Express* حاول يتصل بيك بخصوص طلبيتك رقم *${trackingCode}* وما قدرش يلحقك!
 
-📍 الولاية/العنوان: ${city}
+${driverPhoneLine}📍 الولاية/العنوان: ${n.wilayaName} — ${city}
 💰 المبلغ: ${price.toLocaleString()} دج
 
 يرجى إبقاء هاتفك قريباً منك والرد على المكالمة (أو إعادة الاتصال بالموزع) باش توصلك طلبيتك في أقرب وقت وما ترجعش للمصدر.
 شكراً لتفهمك 💚`;
-            if (customerPhone) {
-                const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) {
-                    await sendWhatsAppMessage(waId, tentativeMsg);
-                    countSent++;
-                    console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد للزبون]: ${customerName} (${customerPhone}) - ${trackingCode}`);
-                }
-            }
+            const tentSms = `${getStoreName()}: مرحباً ${customerName}، الموزع اتصل بيك لطلبية ${trackingCode} ولم يجد رد${driverPhone ? ` (هاتف الموزع: ${driverPhone})` : ''}. يرجى الرد على الهاتف (${price} دج).`;
+            const sent = await notifyCustomerBoth(customerPhone, tentativeMsg, tentSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد واتساب+SMS]: ${customerName} (${customerPhone}) - ${trackingCode}`);
             await db.markSentOrder(trackingCode, `TENTATIVE_${n.rawStatus}`);
         }
 
@@ -2572,30 +2603,30 @@ ${storeLinkLine}
             countSent++;
         }
 
-        // 5) 🏢 استلام من المكتب (Stop Desk)
+        // 5) 🏢 استلام من المكتب (Stop Desk) -> واتساب + SMS (اسم المكتب + الموقع + الولاية + الهاتف)
         if (n.isStopDesk && !n.isDelivered && !n.isReturn && !n.isCancelled && (n.isAtHub || n.isInDelivery) && !db.hasSentOrder(trackingCode, 'DESK')) {
             const customerMsg =
 `مرحباً ${customerName} 👋
 
-🏢 طلبيتك رقم *${trackingCode}* وصلت وهي الآن متوفرة في *مكتب DHD Express*!
+🏢 طلبيتك رقم *${trackingCode}* وصلت وهي الآن متوفرة في *${officeName}*!
 
+🏙️ الولاية: *${n.wilayaName}*
 📍 عنوان المكتب: *${officeAddress}*
 🗺️ موقع المكتب على الخريطة (Google Maps):
 ${officeMapsLink}
 
 ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
-يرجى التوجه إلى عنوان المكتب الموضح أعلاه لاستلام طلبيتك.
+يرجى التوجه إلى المكتب الموضح أعلاه لاستلام طلبيتك.
 شكراً لثقتكم بنا 💚`;
-            if (customerPhone) {
-                const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await sendWhatsAppMessage(waId, customerMsg); countSent++; }
-                console.log(`🏢 ✅ تم إرسال [رسالة المكتب]: ${customerName} (${customerPhone})`);
-            }
+            const deskSms = `${getStoreName()}: طلبيتك ${trackingCode} وصلت إلى ${officeName} (${n.wilayaName}) - ${officeAddress}${officePhone ? ` هاتف: ${officePhone}` : ''}. المبلغ: ${price} دج. الموقع: ${officeMapsLink}`;
+            const sent = await notifyCustomerBoth(customerPhone, customerMsg, deskSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            console.log(`🏢 ✅ تم إرسال [رسالة المكتب واتساب+SMS]: ${customerName} (${customerPhone})`);
             await db.markSentOrder(trackingCode, 'DESK');
         }
 
-        // 6) 🚚 في الطريق إلى الولاية (vers_wilaya) — منفصلة عن خروج الموزع
+        // 6) 🚚 في الطريق إلى الولاية (vers_wilaya) -> واتساب + SMS
         if (!n.isStopDesk && n.isToWilaya && !db.hasSentOrder(trackingCode, 'TO_WILAYA')) {
             const wilayaMsg =
 `مرحباً ${customerName} 👋
@@ -2605,16 +2636,14 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
 💰 المبلغ المستحق عند الاستلام: *${price.toLocaleString()} دج*
 
 غير توصل لمركز التوزيع ويخرج معاك الموزع راح نبعثولك إشعار ثاني! 💚`;
-            if (customerPhone) {
-                const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await sendWhatsAppMessage(waId, wilayaMsg); countSent++; }
-                await sendCustomerSMS(customerPhone, `DHD Express: طلبيتك رقم ${trackingCode} في الطريق إلى ${n.wilayaName} (${price} دج).`);
-                console.log(`🚚 ✅ تم إرسال [في الطريق للولاية]: ${customerName} (${customerPhone})`);
-            }
+            const wilayaSms = `${getStoreName()}: طلبيتك ${trackingCode} في الطريق إلى ولاية ${n.wilayaName} (${price} دج).`;
+            const sent = await notifyCustomerBoth(customerPhone, wilayaMsg, wilayaSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            console.log(`🚚 ✅ تم إرسال [في الطريق للولاية واتساب+SMS]: ${customerName} (${customerPhone})`);
             await db.markSentOrder(trackingCode, 'TO_WILAYA');
         }
 
-        // 7) 📍 وصول الطلبية لمركز الطرود بالولاية
+        // 7) 📍 وصول الطلبية لمركز الطرود بالولاية -> واتساب + SMS
         if (!n.isStopDesk && n.isAtHub && !db.hasSentOrder(trackingCode, 'ARRIVED_WILAYA')) {
             const hubMsg =
 `مرحباً ${customerName} 👋
@@ -2625,32 +2654,30 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
 💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
 يرجى إبقاء هاتفك قريباً منك، شكراً لثقتكم بنا 💚`;
-            if (customerPhone) {
-                const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await sendWhatsAppMessage(waId, hubMsg); countSent++; }
-                console.log(`📍 ✅ تم إرسال [وصول لمركز الولاية]: ${customerName} (${customerPhone})`);
-            }
+            const hubSms = `${getStoreName()}: طلبيتك ${trackingCode} وصلت إلى ولاية ${n.wilayaName} (${officeAddress}) وسيتصل بك الموزع قريباً (${price} دج).`;
+            const sent = await notifyCustomerBoth(customerPhone, hubMsg, hubSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            console.log(`📍 ✅ تم إرسال [وصول لمركز الولاية واتساب+SMS]: ${customerName} (${customerPhone})`);
             await db.markSentOrder(trackingCode, 'ARRIVED_WILAYA');
         }
 
-        // 8) 🚗 خروج الطلبية للتوصيل المنزلي مع الموزع (en_livraison)
+        // 8) 🚗 خروج الطلبية للتوصيل المنزلي مع الموزع (en_livraison) -> واتساب + SMS (اسم ورقم الموزع)
         if (!n.isStopDesk && n.isInDelivery && !db.hasSentOrder(trackingCode, 'HOME')) {
             const customerMsg =
 `مرحباً ${customerName} 👋
 
-🚗 طلبيتك رقم *${trackingCode}* هي الآن *على قيد التوصيل إلى منزلك* مع موزع شركة DHD Express!
+🚗 طلبيتك رقم *${trackingCode}* هي الآن *قيد التوصيل إلى منزلك* مع موزع شركة DHD Express!
 
-${driverPhoneLine}📍 الولاية/المدينة: ${city}
+${driverPhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city}
 💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
 يرجى التواصل مع الموزع وإبقاء الهاتف قريباً منكم لاستلام الطلبية.
 شكراً لثقتكم بنا 💚`;
-            if (customerPhone) {
-                const waId = formatWhatsAppNumber(customerPhone);
-                if (waId) { await sendWhatsAppMessage(waId, customerMsg); countSent++; }
-                await sendCustomerSMS(customerPhone, `DHD Express: طلبيتك رقم ${trackingCode} على قيد التوصيل اليوم (${price} دج). يرجى الرد على الموزع.`);
-                console.log(`🚗 ✅ تم إرسال [توصيل منزلي]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
-            }
+            const driverSmsPart = driverPhone ? ` الموزع: ${driverName || 'المندوب'} (${driverPhone}).` : '';
+            const homeSms = `${getStoreName()}: طلبيتك ${trackingCode} قيد التوصيل للبيت اليوم بـ ${n.wilayaName} (${price} دج).${driverSmsPart}`;
+            const sent = await notifyCustomerBoth(customerPhone, customerMsg, homeSms);
+            if (sent.waOk || sent.smsOk) countSent++;
+            console.log(`🚗 ✅ تم إرسال [توصيل منزلي واتساب+SMS]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
             await db.markSentOrder(trackingCode, 'HOME');
         }
 
