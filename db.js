@@ -20,6 +20,8 @@ const COLLECTIONS = [
     'partner_ledger',
     'product_research',
     'suppliers',
+    'workers',
+    'worker_logs',
     'settings'
 ];
 
@@ -157,7 +159,7 @@ async function getSettings(defaults = {}) {
         storeName: 'BZ STORE',
         storeUrl: '',
         autoConfirmMessage: true,
-        autoSendToDhdOnConfirm: true,
+        autoSendToDhdOnConfirm: false,
         autoSendToDhdOnSms: false,
         defaultStopDesk: false,
         defaultWilayaFee: 600,

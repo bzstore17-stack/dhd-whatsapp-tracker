@@ -262,6 +262,7 @@ async function toggleAlertsAndTest() {
         method: 'POST',
         body: JSON.stringify({
           username: document.getElementById('staffUsername').value.trim(),
+          email: document.getElementById('staffEmail')?.value.trim() || '',
           password: document.getElementById('staffPassword').value.trim(),
           role: document.getElementById('staffRole').value
         })
@@ -270,6 +271,65 @@ async function toggleAlertsAndTest() {
       toast('✅ تم إضافة حساب الموظف');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('workerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/workers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('wrkName').value.trim(),
+          phone: document.getElementById('wrkPhone').value.trim(),
+          roleTitle: document.getElementById('wrkRole').value.trim(),
+          dailyRate: Number(document.getElementById('wrkRate').value) || 0
+        })
+      });
+      document.getElementById('workerForm').reset();
+      toast('✅ تم تسجيل العامل بنجاح');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('workerLogForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/worker-logs', {
+        method: 'POST',
+        body: JSON.stringify({
+          workerId: document.getElementById('wlogWorkerId').value,
+          date: document.getElementById('wlogDate').value || new Date().toISOString().slice(0, 10),
+          duration: document.getElementById('wlogDuration').value.trim(),
+          amount: Number(document.getElementById('wlogAmount').value) || 0,
+          paid: document.getElementById('wlogPaid').checked,
+          note: document.getElementById('wlogNote').value.trim()
+        })
+      });
+      document.getElementById('workerLogForm').reset();
+      toast('✅ تم تسجيل اليومية والأجرة');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('workerMsgForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('wrkMsgBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/api/workers/message', {
+        method: 'POST',
+        body: JSON.stringify({
+          workerId: document.getElementById('wrkMsgTarget').value,
+          message: document.getElementById('wrkMsgText').value.trim()
+        })
+      });
+      document.getElementById('wrkMsgText').value = '';
+      toast(res.message || '✅ تم إرسال الرسالة للعمال');
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   updateAlertBtnUI();
@@ -1171,14 +1231,23 @@ function renderSettingsAndBlacklist() {
   const staffBody = document.getElementById('staffUsersBody');
   if (staffBody) {
     const sList = st.staffUsers || [];
+    const roleMap = {
+      admin: ['badge-green', 'أدمن كامل'],
+      confirm_only: ['badge-blue', 'تأكيد الطلبيات فقط'],
+      tracking_only: ['badge-amber', 'تتبع الطلبيات فقط']
+    };
     staffBody.innerHTML = sList.length === 0
-      ? '<tr><td colspan="4" class="empty">لا يوجد موظفون مضافون بعد.</td></tr>'
-      : sList.map((u) => `<tr>
-        <td><b>${esc(u.username)}</b></td>
-        <td><span class="badge ${u.role === 'admin' ? 'badge-green' : 'badge-blue'}">${u.role === 'admin' ? 'أدمن كامل' : 'تأكيد الطلبيات فقط'}</span></td>
-        <td class="text-muted">${fmtDate(u.createdAt)}</td>
-        <td><button class="btn btn-sm btn-danger" onclick="deleteStaffUser('${esc(u._id)}')">حذف</button></td>
-      </tr>`).join('');
+      ? '<tr><td colspan="5" class="empty">لا يوجد موظفون مضافون بعد.</td></tr>'
+      : sList.map((u) => {
+        const [rCls, rLbl] = roleMap[u.role] || ['badge-blue', 'تأكيد الطلبيات فقط'];
+        return `<tr>
+          <td><b>${esc(u.username)}</b></td>
+          <td dir="ltr" style="text-align:right">${esc(u.email || '-')}</td>
+          <td><span class="badge ${rCls}">${rLbl}</span></td>
+          <td class="text-muted">${fmtDate(u.createdAt)}</td>
+          <td><button class="btn btn-sm btn-danger" onclick="deleteStaffUser('${esc(u._id)}')">حذف</button></td>
+        </tr>`;
+      }).join('');
   }
 
   const capPartnerSel = document.getElementById('capPartner');
@@ -1200,14 +1269,37 @@ function renderSettingsAndBlacklist() {
 }
 
 function applyRolePermissions() {
-  const isStaffOnly = state.dashboard?.userRole === 'confirm_only';
-  ['inventory', 'finance', 'partners', 'research', 'settings'].forEach((v) => {
+  const role = state.dashboard?.userRole || 'admin';
+  const isStaffOnly = role === 'confirm_only' || role === 'tracking_only';
+  ['overview', 'inventory', 'finance', 'partners', 'research', 'workers', 'agents', 'settings'].forEach((v) => {
     document.querySelectorAll(`[data-view="${v}"]`).forEach((btn) => {
-      btn.style.display = isStaffOnly ? 'none' : '';
+      if (v === 'overview' || v === 'agents') {
+        btn.style.display = isStaffOnly ? 'none' : '';
+      } else {
+        btn.style.display = isStaffOnly ? 'none' : '';
+      }
     });
   });
-  if (isStaffOnly && ['inventory', 'finance', 'partners', 'research', 'settings'].includes(window.location.hash.replace('#', ''))) {
+
+  const btnPend = document.querySelector('[data-orders-tab="pending"]');
+  const btnConf = document.querySelector('[data-orders-tab="confirmed"]');
+  const btnTrack = document.querySelector('[data-orders-tab="tracking"]');
+
+  if (role === 'tracking_only') {
+    if (btnPend) btnPend.style.display = 'none';
+    if (btnConf) btnConf.style.display = 'none';
+    if (btnTrack) btnTrack.style.display = '';
     switchView('orders');
+    switchOrdersTab('tracking');
+  } else if (role === 'confirm_only') {
+    if (btnPend) btnPend.style.display = '';
+    if (btnConf) btnConf.style.display = '';
+    if (btnTrack) btnTrack.style.display = 'none';
+    if (window.location.hash.replace('#', '') !== 'orders') switchView('orders');
+  } else {
+    if (btnPend) btnPend.style.display = '';
+    if (btnConf) btnConf.style.display = '';
+    if (btnTrack) btnTrack.style.display = '';
   }
 }
 
@@ -1292,6 +1384,7 @@ function renderAll() {
   renderFinance();
   renderPartnerLedger();
   renderProductResearchSaved();
+  renderWorkers();
   renderSettingsAndBlacklist();
 }
 
@@ -2449,6 +2542,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         method: 'POST',
         body: JSON.stringify({
           username: document.getElementById('staffUsername').value.trim(),
+          email: document.getElementById('staffEmail')?.value.trim() || '',
           password: document.getElementById('staffPassword').value.trim(),
           role: document.getElementById('staffRole').value
         })
@@ -2457,6 +2551,65 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast('✅ تم إضافة حساب الموظف');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('workerForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/workers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('wrkName').value.trim(),
+          phone: document.getElementById('wrkPhone').value.trim(),
+          roleTitle: document.getElementById('wrkRole').value.trim(),
+          dailyRate: Number(document.getElementById('wrkRate').value) || 0
+        })
+      });
+      document.getElementById('workerForm').reset();
+      toast('✅ تم تسجيل العامل بنجاح');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('workerLogForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/worker-logs', {
+        method: 'POST',
+        body: JSON.stringify({
+          workerId: document.getElementById('wlogWorkerId').value,
+          date: document.getElementById('wlogDate').value || new Date().toISOString().slice(0, 10),
+          duration: document.getElementById('wlogDuration').value.trim(),
+          amount: Number(document.getElementById('wlogAmount').value) || 0,
+          paid: document.getElementById('wlogPaid').checked,
+          note: document.getElementById('wlogNote').value.trim()
+        })
+      });
+      document.getElementById('workerLogForm').reset();
+      toast('✅ تم تسجيل اليومية والأجرة');
+      await loadDashboard();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById('workerMsgForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('wrkMsgBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/api/workers/message', {
+        method: 'POST',
+        body: JSON.stringify({
+          workerId: document.getElementById('wrkMsgTarget').value,
+          message: document.getElementById('wrkMsgText').value.trim()
+        })
+      });
+      document.getElementById('wrkMsgText').value = '';
+      toast(res.message || '✅ تم إرسال الرسالة للعمال');
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   document.getElementById('supplierForm')?.addEventListener('submit', async (e) => {
@@ -2562,4 +2715,95 @@ async function deleteSupplier(id) {
   } catch (e) {
     toast(e.message, true);
   }
+}
+
+function renderWorkers() {
+  const workers = state.dashboard?.workers || [];
+  const logs = state.dashboard?.workerLogs || [];
+
+  const kpis = document.getElementById('workersKpis');
+  if (kpis) {
+    const totalDue = logs.reduce((s, l) => s + (Number(l.amount) || 0), 0);
+    const totalPaid = logs.filter((l) => l.paid).reduce((s, l) => s + (Number(l.amount) || 0), 0);
+    const totalRem = Math.max(0, totalDue - totalPaid);
+    kpis.innerHTML = `
+      <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>عدد العمال</span><span>👷</span></div><div class="kpi-value">${workers.length}</div></div>
+      <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>إجمالي الأجور المسجلة</span><span>📋</span></div><div class="kpi-value">${fmtMoney(totalDue)}</div></div>
+      <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>الأجور المدفوعة</span><span>✅</span></div><div class="kpi-value text-green">${fmtMoney(totalPaid)}</div></div>
+      <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>مستحقات متبقية</span><span>⏳</span></div><div class="kpi-value text-warn">${fmtMoney(totalRem)}</div></div>
+    `;
+  }
+
+  const wSel = document.getElementById('wlogWorkerId');
+  const mSel = document.getElementById('wrkMsgTarget');
+  if (wSel) {
+    const prev = wSel.value;
+    wSel.innerHTML = workers.length === 0
+      ? '<option value="">أضف عاملاً أولاً</option>'
+      : workers.map((w) => `<option value="${esc(w._id)}">${esc(w.name)} (${esc(w.phone)})</option>`).join('');
+    if (prev && workers.some((w) => w._id === prev)) wSel.value = prev;
+  }
+  if (mSel) {
+    const prevM = mSel.value || 'all';
+    mSel.innerHTML = `<option value="all">📢 جميع العمال (${workers.length})</option>` + workers.map((w) => `<option value="${esc(w._id)}">👤 ${esc(w.name)} (${esc(w.phone)})</option>`).join('');
+    mSel.value = prevM;
+  }
+  const dInp = document.getElementById('wlogDate');
+  if (dInp && !dInp.value) dInp.value = new Date().toISOString().slice(0, 10);
+
+  const wBody = document.getElementById('workersBody');
+  if (wBody) {
+    wBody.innerHTML = workers.length === 0
+      ? '<tr><td colspan="5" class="empty">لا يوجد عمال مسجلون بعد.</td></tr>'
+      : workers.map((w) => `<tr>
+        <td><b>${esc(w.name)}</b></td>
+        <td dir="ltr" style="text-align:right">${esc(w.phone)}</td>
+        <td>${esc(w.roleTitle || 'عامل')}</td>
+        <td>${fmtMoney(w.dailyRate || 0)}</td>
+        <td><button class="btn btn-sm btn-danger" onclick="deleteWorker('${esc(w._id)}')">🗑️</button></td>
+      </tr>`).join('');
+  }
+
+  const lBody = document.getElementById('workerLogsBody');
+  if (lBody) {
+    lBody.innerHTML = logs.length === 0
+      ? '<tr><td colspan="7" class="empty">لا توجد يوميات مسجلة بعد.</td></tr>'
+      : logs.map((l) => `<tr>
+        <td class="text-muted">${esc(l.date || '')}</td>
+        <td><b>${esc(l.workerName)}</b></td>
+        <td>${esc(l.duration)}</td>
+        <td><b>${fmtMoney(l.amount)}</b></td>
+        <td>${l.paid ? '<span class="badge badge-green">✅ مدفوع</span>' : '<span class="badge badge-amber">⏳ غير مدفوع</span>'}</td>
+        <td>${esc(l.note || '-')}</td>
+        <td><div class="actions-cell">
+          <button class="btn btn-sm ${l.paid ? '' : 'btn-primary'}" onclick="toggleWorkerLogPaid('${esc(l._id)}')">${l.paid ? 'إلغاء الدفع' : '💵 دفع'}</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteWorkerLog('${esc(l._id)}')">🗑️</button>
+        </div></td>
+      </tr>`).join('');
+  }
+}
+
+async function toggleWorkerLogPaid(id) {
+  try {
+    await api(`/api/worker-logs/${encodeURIComponent(id)}/toggle-paid`, { method: 'POST' });
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteWorker(id) {
+  if (!confirm('حذف هذا العامل؟')) return;
+  try {
+    await api(`/api/workers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم حذف العامل');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteWorkerLog(id) {
+  if (!confirm('حذف هذه اليومية؟')) return;
+  try {
+    await api(`/api/worker-logs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم حذف السجل');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
 }

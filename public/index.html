@@ -52,6 +52,7 @@
         <button class="nav-btn" data-view="finance"><span class="nav-icon">💰</span> الحساب المالي</button>
         <button class="nav-btn" data-view="partners"><span class="nav-icon">🤝</span> شراكة عمل (تيليجرام)</button>
         <button class="nav-btn" data-view="research"><span class="nav-icon">🔎</span> Product Research</button>
+        <button class="nav-btn" data-view="workers"><span class="nav-icon">👷</span> العمال والأجور</button>
         <button class="nav-btn" data-view="agents"><span class="nav-icon">🤖</span> الموظفين الذكيين</button>
         <button class="nav-btn" data-view="settings"><span class="nav-icon">⚙️</span> الربط والإعدادات</button>
       </nav>
@@ -1017,20 +1018,22 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>👥 حسابات الموظفين بصلاحيات محددة</h3>
+            <h3>👥 حسابات الموظفين بصلاحيات محددة (بالإيميل)</h3>
           </div>
           <form id="staffForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-            <input id="staffUsername" class="input" placeholder="اسم الموظف (مثال: سارة - تأكيد)" required style="flex:1;min-width:160px">
-            <input id="staffPassword" type="password" class="input" placeholder="كلمة السر الخاصة بالموظف" required style="flex:1;min-width:150px">
-            <select id="staffRole" class="input" style="min-width:170px">
-              <option value="confirm_only">موظف تأكيد فقط (بدون أرباح/إعدادات)</option>
-              <option value="admin">أدمن كامل الصلاحيات</option>
+            <input id="staffUsername" class="input" placeholder="اسم الموظف (مثال: سارة)" required style="flex:1;min-width:140px">
+            <input id="staffEmail" type="email" class="input" placeholder="الإيميل (مثال: sara@bzstore.dz)" style="flex:1;min-width:180px">
+            <input id="staffPassword" type="password" class="input" placeholder="كلمة السر الخاصة بالموظف" required style="flex:1;min-width:140px">
+            <select id="staffRole" class="input" style="min-width:190px">
+              <option value="confirm_only">موظف تأكيد الطلبيات فقط</option>
+              <option value="tracking_only">موظف تتبع الطلبيات فقط</option>
+              <option value="admin">أدمن كامل الصلاحيات (بالإيميل)</option>
             </select>
             <button type="submit" class="btn btn-primary">+ إضافة موظف</button>
           </form>
           <div class="table-wrap">
-            <table style="min-width:440px">
-              <thead><tr><th>الموظف</th><th>الصلاحية</th><th>تاريخ الإضافة</th><th></th></tr></thead>
+            <table style="min-width:480px">
+              <thead><tr><th>الموظف</th><th>الإيميل</th><th>الصلاحية</th><th>تاريخ الإضافة</th><th></th></tr></thead>
               <tbody id="staffUsersBody"></tbody>
             </table>
           </div>
@@ -1046,6 +1049,88 @@
           </div>
         </div>
       </section>
+
+      <!-- ===== 7. العمال والأجور + بوت رسائل العمال ===== -->
+      <section id="view-workers" class="view">
+        <div class="topbar">
+          <div>
+            <h2>👷 العمال والأجور</h2>
+            <p>تسجيل العمال، أرقام الهواتف، ساعات/أيام العمل، حق العرق، وإرسال رسائل واتساب للعمال</p>
+          </div>
+        </div>
+
+        <div id="workersKpis" class="kpi-grid"></div>
+
+        <div class="grid-2" style="margin-top:16px">
+          <div class="panel">
+            <div class="panel-header"><h3>➕ إضافة عامل جديد</h3></div>
+            <form id="workerForm" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="field">
+                <label>اسم العامل *</label>
+                <input id="wrkName" class="input" required placeholder="مثال: أمين">
+              </div>
+              <div class="field">
+                <label>رقم الهاتف (واتساب) *</label>
+                <input id="wrkPhone" class="input" required placeholder="0550123456">
+              </div>
+              <div class="field">
+                <label>المهمة / الوظيفة</label>
+                <input id="wrkRole" class="input" placeholder="تغليف / تأكيد / توصيل">
+              </div>
+              <div class="field">
+                <label>الأجر اليومي الافتراضي (دج)</label>
+                <input id="wrkRate" type="number" min="0" step="100" class="input" placeholder="2000">
+              </div>
+              <div class="field" style="grid-column:1/-1">
+                <button type="submit" class="btn btn-primary" style="width:100%">+ حفظ العامل</button>
+              </div>
+            </form>
+
+            <div class="table-wrap" style="margin-top:14px">
+              <table>
+                <thead><tr><th>العامل</th><th>الهاتف</th><th>المهمة</th><th>الأجر الافتراضي</th><th></th></tr></thead>
+                <tbody id="workersBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h3>📲 إرسال رسالة واتساب للعمال</h3></div>
+            <form id="workerMsgForm" style="display:flex;flex-direction:column;gap:10px">
+              <div class="field">
+                <label>إلى من ترسل الرسالة؟</label>
+                <select id="wrkMsgTarget" class="input">
+                  <option value="all">📢 جميع العمال المسجلين</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>نص الرسالة *</label>
+                <textarea id="wrkMsgText" class="input" rows="4" required placeholder="اكتب الرسالة هنا... مثال: السلام عليكم، غداً الحضور على الساعة 08:30 لتجهيز الطلبيات."></textarea>
+              </div>
+              <button type="submit" id="wrkMsgBtn" class="btn btn-primary">📲 إرسال الرسالة عبر بوت الواتساب</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header"><h3>⏱️ سجل العمل والأجور (حق العرق)</h3></div>
+          <form id="workerLogForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+            <select id="wlogWorkerId" class="input" required style="min-width:160px;flex:1"></select>
+            <input id="wlogDate" type="date" class="input" style="min-width:140px">
+            <input id="wlogDuration" class="input" placeholder="المدة (مثال: يوم كامل / 6 ساعات)" required style="min-width:160px;flex:1">
+            <input id="wlogAmount" type="number" min="0" step="100" class="input" placeholder="المبلغ المستحق (دج)" required style="min-width:130px">
+            <input id="wlogNote" class="input" placeholder="ملاحظة" style="min-width:140px;flex:1">
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px"><input id="wlogPaid" type="checkbox"> مدفوع</label>
+            <button type="submit" class="btn btn-primary">+ تسجيل اليومية</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>اليوم</th><th>العامل</th><th>المدة</th><th>المبلغ (حق العرق)</th><th>الحالة</th><th>ملاحظة</th><th>إجراءات</th></tr></thead>
+              <tbody id="workerLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1054,6 +1139,7 @@
     <button class="active" data-view="overview"><span>📊</span> الرئيسية</button>
     <button data-view="orders"><span>📦</span> الطلبيات</button>
     <button data-view="research"><span>🔎</span> بحث منتجات</button>
+    <button data-view="workers"><span>👷</span> العمال</button>
     <button data-view="partners"><span>🤝</span> شراكة</button>
     <button data-view="inventory"><span>🏪</span> المخزون</button>
     <button data-view="finance"><span>💰</span> المالية</button>

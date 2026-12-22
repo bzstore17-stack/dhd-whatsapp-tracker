@@ -706,8 +706,8 @@ async function runAutoFollowUpCycle() {
 }
 
 async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
-    const isStaffOnly = sessionUser && sessionUser.role === 'confirm_only';
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers] = await Promise.all([
+    const isStaffOnly = sessionUser && (sessionUser.role === 'confirm_only' || sessionUser.role === 'tracking_only');
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers, workers, workerLogs] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -719,7 +719,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         db.list('activity_logs'),
         db.list('partner_ledger'),
         db.list('product_research'),
-        db.list('suppliers')
+        db.list('suppliers'),
+        db.list('workers'),
+        db.list('worker_logs')
     ]);
 
     const summary = computeFinancialSummary({
@@ -827,7 +829,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         partnerLedger: isStaffOnly ? [] : sortedPartnerLedger,
         partnerLedgerSummary: isStaffOnly ? null : partnerLedgerSummary,
         productResearch: isStaffOnly ? [] : productResearchList.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
-        suppliers: isStaffOnly ? [] : suppliers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        suppliers: isStaffOnly ? [] : suppliers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
+        workers: isStaffOnly ? [] : workers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
+        workerLogs: isStaffOnly ? [] : workerLogs.slice().sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0))
     };
 }
 
@@ -1042,7 +1046,9 @@ const server = http.createServer(async (req, res) => {
         const data = await res.json();
         if (data.ok) {
           btn.style.display = 'none';
-          box.innerHTML = '<div class="ok-box">✅ تم تأكيد الطلبية بنجاح ورفعها إلى DHD!<br>📦 رقم التتبع: <b>' + (data.tracking || '-') + '</b><br>شكراً لثقتك بنا 💚</div>';
+          box.innerHTML = data.tracking
+            ? '<div class="ok-box">✅ تم تأكيد الطلبية بنجاح ورفعها إلى DHD!<br>📦 رقم التتبع: <b>' + data.tracking + '</b><br>شكراً لثقتك بنا 💚</div>'
+            : '<div class="ok-box">✅ تم تأكيد طلبيتك بنجاح! سيتم تجهيزها وشحنها قريباً 💚</div>';
         } else {
           btn.disabled = false;
           btn.textContent = '✅ قم بتأكيد الطلبية مرة أخرى';
@@ -1072,10 +1078,16 @@ const server = http.createServer(async (req, res) => {
             order.updatedAt = new Date().toISOString();
             order.history = [...(order.history || []), { at: order.updatedAt, event: 'أكد الزبون الطلبية بالضغط على الزر الأخضر' }];
             await db.upsert('shopify_orders', order);
-            const dhdRes = await dispatchOrderToDhd(order);
-            return dhdRes.ok
-                ? sendJson(res, 200, { ok: true, tracking: dhdRes.tracking })
-                : sendJson(res, 200, { ok: false, message: dhdRes.error || 'تم التأكيد وسيتم رفعها قريباً' });
+            if (appSettings.autoSendToDhdOnConfirm) {
+                const dhdRes = await dispatchOrderToDhd(order);
+                return dhdRes.ok
+                    ? sendJson(res, 200, { ok: true, tracking: dhdRes.tracking })
+                    : sendJson(res, 200, { ok: false, message: dhdRes.error || 'تم التأكيد وسيتم رفعها قريباً' });
+            }
+            await sendAdminAlert(
+                `✅ *تم تأكيد طلبية من الزبون (زر التأكيد)!*\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة في السيستيم* (جاهزة في قسم الطلبيات المؤكدة لإرسالها لـ DHD).`
+            ).catch(() => {});
+            return sendJson(res, 200, { ok: true, confirmedOnly: true });
         }
 
         // 🖥️ الواجهة الرئيسية + روابط مختصرة متوافقة مع السابق
@@ -1105,10 +1117,12 @@ const server = http.createServer(async (req, res) => {
             }
             const staffList = Array.isArray(appSettings.staffUsers) ? appSettings.staffUsers : [];
             const pwHash = hashStaffPassword(pwInput);
-            const staff = staffList.find((u) => u.passwordHash === pwHash && (!username || u.username === String(username).trim()));
+            const idRaw = String(username || '').trim();
+            const idLower = idRaw.toLowerCase();
+            const staff = staffList.find((u) => u.passwordHash === pwHash && (!idRaw || (u.email && u.email.toLowerCase() === idLower) || u.username === idRaw));
             if (staff) {
                 const token = makeSessionToken(staff.passwordHash, staff.role || 'confirm_only', staff._id);
-                return sendJson(res, 200, { ok: true, role: staff.role || 'confirm_only', name: staff.username }, {
+                return sendJson(res, 200, { ok: true, role: staff.role || 'confirm_only', name: staff.username, email: staff.email || '' }, {
                     'Set-Cookie': `bz_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000`
                 });
             }
@@ -1122,8 +1136,8 @@ const server = http.createServer(async (req, res) => {
             if (!sessionUser) {
                 return sendJson(res, 401, { error: 'مطلوب تسجيل الدخول' });
             }
-            if (sessionUser.role === 'confirm_only') {
-                const staffRestricted = ['/api/expenses', '/api/capital', '/api/dhd-settlements', '/api/ad-campaigns', '/api/meta-ads', '/api/settings', '/api/staff', '/api/backup.json', '/api/google-sheets', '/api/agents/accounting', '/api/partner-ledger', '/api/telegram'];
+            if (sessionUser.role === 'confirm_only' || sessionUser.role === 'tracking_only') {
+                const staffRestricted = ['/api/expenses', '/api/capital', '/api/dhd-settlements', '/api/ad-campaigns', '/api/meta-ads', '/api/settings', '/api/staff', '/api/backup.json', '/api/google-sheets', '/api/agents/accounting', '/api/partner-ledger', '/api/telegram', '/api/workers', '/api/worker-logs'];
                 if (staffRestricted.some((p) => pathname.startsWith(p))) {
                     return sendJson(res, 403, { error: 'هذا القسم مخصص للأدمن فقط' });
                 }
@@ -1886,25 +1900,28 @@ const server = http.createServer(async (req, res) => {
             return res.end(JSON.stringify(backup, null, 2));
         }
 
-        // 👥 إدارة حسابات الموظفين بصلاحيات محددة
+        // 👥 إدارة حسابات الموظفين بصلاحيات محددة (بالإيميل)
         if (pathname === '/api/staff' && req.method === 'POST') {
             const raw = await readRawBody(req);
             const b = JSON.parse(raw.toString('utf8') || '{}');
             const username = String(b.username || '').trim();
+            const email = String(b.email || '').trim().toLowerCase();
             const pw = String(b.password || '').trim();
-            const role = b.role === 'admin' ? 'admin' : 'confirm_only';
-            if (!username || !pw) return sendJson(res, 400, { error: 'اسم الموظف وكلمة السر مطلوبان' });
+            const role = ['admin', 'confirm_only', 'tracking_only'].includes(b.role) ? b.role : 'confirm_only';
+            if ((!username && !email) || !pw) return sendJson(res, 400, { error: 'الاسم أو الإيميل وكلمة السر مطلوبان' });
             const current = Array.isArray(appSettings.staffUsers) ? appSettings.staffUsers : [];
             const newUser = {
                 _id: db.genId('stf'),
-                username,
+                username: username || email.split('@')[0],
+                email,
                 passwordHash: hashStaffPassword(pw),
                 role,
                 createdAt: new Date().toISOString()
             };
             appSettings = await db.saveSettings({ staffUsers: [...current, newUser] });
-            await logActivity('الإدارة', 'إضافة حساب موظف', `${username} (${role === 'admin' ? 'أدمن' : 'تأكيد فقط'})`);
-            return sendJson(res, 200, { ok: true, user: { _id: newUser._id, username, role } });
+            const roleLbl = role === 'admin' ? 'أدمن' : (role === 'tracking_only' ? 'تتبع فقط' : 'تأكيد فقط');
+            await logActivity('الإدارة', 'إضافة حساب موظف', `${newUser.username}${email ? ` (${email})` : ''} — ${roleLbl}`);
+            return sendJson(res, 200, { ok: true, user: { _id: newUser._id, username: newUser.username, email, role } });
         }
         const staffDelMatch = pathname.match(/^\/api\/staff\/([^/]+)$/);
         if (staffDelMatch && req.method === 'DELETE') {
@@ -1913,6 +1930,97 @@ const server = http.createServer(async (req, res) => {
             appSettings = await db.saveSettings({ staffUsers: nextList });
             await logActivity('الإدارة', 'حذف حساب موظف', id);
             return sendJson(res, 200, { ok: true });
+        }
+
+        // 👷 العمال والأجور + رسائل واتساب للعمال
+        if (pathname === '/api/workers' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const name = String(b.name || '').trim();
+            const phone = String(b.phone || '').trim();
+            if (!name || !phone) return sendJson(res, 400, { error: 'اسم العامل ورقم الهاتف مطلوبان' });
+            const worker = {
+                _id: b._id || db.genId('wrk'),
+                name,
+                phone,
+                roleTitle: String(b.roleTitle || '').trim() || 'عامل',
+                dailyRate: Math.max(0, Number(b.dailyRate) || 0),
+                note: String(b.note || '').trim(),
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('workers', worker);
+            await logActivity(getActorName(req, sessionUser), 'تسجيل عامل', `${name} (${phone})`);
+            return sendJson(res, 200, { ok: true, worker });
+        }
+        const workerDelMatch = pathname.match(/^\/api\/workers\/([^/]+)$/);
+        if (workerDelMatch && req.method === 'DELETE') {
+            const id = decodeURIComponent(workerDelMatch[1]);
+            await db.remove('workers', id);
+            await logActivity(getActorName(req, sessionUser), 'حذف عامل', id);
+            return sendJson(res, 200, { ok: true });
+        }
+        if (pathname === '/api/worker-logs' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const workerId = String(b.workerId || '').trim();
+            const worker = workerId ? await db.get('workers', workerId) : null;
+            if (!worker) return sendJson(res, 404, { error: 'العامل غير موجود' });
+            const logItem = {
+                _id: db.genId('wlg'),
+                workerId: worker._id,
+                workerName: worker.name,
+                workerPhone: worker.phone,
+                date: String(b.date || new Date().toISOString().slice(0, 10)).slice(0, 10),
+                duration: String(b.duration || '').trim() || 'يوم كامل',
+                amount: Math.max(0, Number(b.amount) || 0),
+                paid: Boolean(b.paid),
+                note: String(b.note || '').trim(),
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('worker_logs', logItem);
+            await logActivity(getActorName(req, sessionUser), 'تسجيل يومية عامل', `${worker.name}: ${logItem.duration} — ${logItem.amount} دج`);
+            return sendJson(res, 200, { ok: true, log: logItem });
+        }
+        const wlogToggleMatch = pathname.match(/^\/api\/worker-logs\/([^/]+)\/toggle-paid$/);
+        if (wlogToggleMatch && req.method === 'POST') {
+            const id = decodeURIComponent(wlogToggleMatch[1]);
+            const item = await db.get('worker_logs', id);
+            if (!item) return sendJson(res, 404, { error: 'السجل غير موجود' });
+            item.paid = !item.paid;
+            item.paidAt = item.paid ? new Date().toISOString() : null;
+            await db.upsert('worker_logs', item);
+            return sendJson(res, 200, { ok: true, paid: item.paid });
+        }
+        const wlogDelMatch = pathname.match(/^\/api\/worker-logs\/([^/]+)$/);
+        if (wlogDelMatch && req.method === 'DELETE') {
+            const id = decodeURIComponent(wlogDelMatch[1]);
+            await db.remove('worker_logs', id);
+            return sendJson(res, 200, { ok: true });
+        }
+        if (pathname === '/api/workers/message' && req.method === 'POST') {
+            if (!isConnected) return sendJson(res, 400, { error: 'واتساب غير متصل حالياً' });
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const workerId = String(b.workerId || 'all').trim();
+            const message = String(b.message || '').trim();
+            if (!message) return sendJson(res, 400, { error: 'اكتب نص الرسالة أولاً' });
+            const allWorkers = await db.list('workers');
+            const targets = workerId === 'all' ? allWorkers : allWorkers.filter((w) => w._id === workerId);
+            if (targets.length === 0) return sendJson(res, 404, { error: 'لا يوجد عمال محددون' });
+            let sentCount = 0;
+            let failCount = 0;
+            for (const w of targets) {
+                const waId = formatWhatsAppNumber(w.phone);
+                if (!waId) { failCount++; continue; }
+                try {
+                    await sendWhatsAppMessage(waId, `مرحباً *${w.name}* 👋\n\n${message}\n\n— إدارة *${getStoreName()}*`);
+                    sentCount++;
+                } catch (e) {
+                    failCount++;
+                }
+            }
+            await logActivity(getActorName(req, sessionUser), 'إرسال رسالة واتساب للعمال', `نجح: ${sentCount} | فشل: ${failCount}`);
+            return sendJson(res, 200, { ok: true, sentCount, failCount, message: `📲 تم إرسال الرسالة إلى ${sentCount} عامل${failCount > 0 ? ` (تعذر ${failCount})` : ''}` });
         }
 
         // 🔎 البحث عن المنتجات (Product Research — Ad Library + Instagram + Facebook DZ)
