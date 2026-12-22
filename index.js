@@ -14,7 +14,7 @@ const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
 const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
-const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationText, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
+const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
 // 🛡️ منع البوت من الطيحان بسبب أخطاء غير متوقعة
@@ -219,7 +219,7 @@ async function sendOrderConfirmationWhatsApp(order) {
     }
 
     if (!hasWhatsApp) {
-        const smsText = buildSmsConfirmationText(order, getStoreName(), confirmUrl);
+        const smsText = buildSmsConfirmationMessage(order, getStoreName(), confirmUrl);
         const smsRes = await sendCustomerSMS(order.phone, smsText);
 
         order.noWhatsApp = true;
@@ -683,7 +683,7 @@ async function runAutoFollowUpCycle() {
             if (!o.noWhatsApp) {
                 await sendWhatsAppMessage(waId, reminderMsg).catch(() => {});
             }
-            const smsMsg = buildSmsConfirmationText(o, getStoreName(), confirmUrl);
+            const smsMsg = buildSmsConfirmationMessage(o, getStoreName(), confirmUrl);
             const smsRes = await sendCustomerSMS(o.phone, smsMsg);
 
             o.followUpSentAt = new Date().toISOString();

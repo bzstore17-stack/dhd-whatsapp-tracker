@@ -229,6 +229,24 @@ _(أو أرسل رقم *1* أو كلمة *نعم* هنا في الواتساب �
     );
 }
 
+function buildSmsConfirmationMessage(order, storeName = 'BZ STORE', confirmUrl = '') {
+    const itemsTxt = (order.items || [])
+        .map((i) => `${i.name}${i.variant ? ` (${i.variant})` : ''} x${i.qty}`)
+        .join('، ') || 'طلبية جديدة';
+    const combinedNames = (order.items || []).map((i) => `${i.name} ${i.variant || ''}`).join(' ').toLowerCase();
+    const isPorteChaussures = order.freeDelivery || /porte[\s-]?chaussure|port[\s-]?chauss|حامل[ةه]?\s*الأحذي[ةه]|خزان[ةه]?\s*أحذي[ةه]|احذي[ةه]/i.test(combinedNames);
+    const modeLabel = order.stopDesk ? 'للمكتب' : 'للمنزل';
+    const deliveryTxt = isPorteChaussures
+        ? 'التوصيل مجاني لجميع الولايات'
+        : (Number(order.deliveryFee) > 0
+            ? `التوصيل ${modeLabel}: ${Math.round(Number(order.deliveryFee)).toLocaleString('en-US')} دج (غير مجاني - حسب الولاية)`
+            : `التوصيل ${modeLabel} حسب الولاية (غير مجاني)`);
+    const totalTxt = Math.round(Number(order.totalAmount) || 0).toLocaleString('en-US');
+    const locTxt = [order.wilaya, order.commune].filter(Boolean).join(' - ');
+    const urlPart = confirmUrl ? ` لتأكيد الطلبية اضغط هنا: ${confirmUrl}` : '';
+    return `${storeName}: مرحباً ${order.customerName}، طلبيتك ${order.shopifyOrderName || order.reference}: ${itemsTxt} | ${deliveryTxt} | ${locTxt} | المجموع: ${totalTxt} دج.${urlPart}`;
+}
+
 function parseShopifyDraftOrder(payload, settings = {}) {
     const order = parseShopifyOrder(payload, settings);
     const isCheckout = Boolean(payload?.cart_token || payload?.abandoned_checkout_url || payload?.token);
@@ -282,26 +300,13 @@ async function fetchShopifyDraftOrders(settings = {}) {
     return Array.isArray(res.data?.draft_orders) ? res.data.draft_orders : [];
 }
 
-function buildSmsConfirmationText(order, storeName = 'BZ STORE', confirmUrl = '') {
-    const itemsTxt = (order.items || [])
-        .map((i) => `${i.name}${i.variant ? ` (${i.variant})` : ''} x${i.qty}`)
-        .join(', ') || 'طلبية';
-    const combinedNames = (order.items || []).map((i) => `${i.name} ${i.variant || ''}`).join(' ').toLowerCase();
-    const isFree = Boolean(order.freeDelivery) || /porte[\s-]?chaussure|حامل[ةه]?\s*الأحذي[ةه]|خزان[ةه]?\s*أحذي[ةه]|احذي[ةه]/i.test(combinedNames);
-    const deliveryTxt = isFree
-        ? 'التوصيل: مجاني لجميع الولايات'
-        : `التوصيل: غير مجاني (حسب الولاية: ${order.wilaya || ''})`;
-    const priceTxt = `${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج`;
-    return `${storeName}: مرحباً ${order.customerName}، طلبيتك ${order.shopifyOrderName || order.reference} (${itemsTxt}) - السعر: ${priceTxt} - ${deliveryTxt}. لتأكيد الطلبية اضغط: ${confirmUrl}`;
-}
-
 module.exports = {
     verifyShopifyHmac,
     parseShopifyOrder,
     parseShopifyDraftOrder,
     buildConfirmationMessage,
     buildSecondConfirmButtonMessage,
-    buildSmsConfirmationText,
+    buildSmsConfirmationMessage,
     buildDraftRecoveryMessage,
     fetchShopifyDraftOrders
 };
