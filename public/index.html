@@ -908,6 +908,24 @@
                 <label>🤖 توكن بوت تيليجرام "شراكة عمل" (Bot Token)</label>
                 <input id="setTelegramBotToken" type="password" class="input" placeholder="8927831319:AAH... (اتركه فارغاً لعدم التغيير)" dir="ltr">
               </div>
+              <div class="field">
+                <label>🎙️ ElevenLabs API Key (للفوكال الذكي التلقائي)</label>
+                <input id="setElevenApiKey" type="password" class="input" placeholder="sk_... (اتركه فارغاً لعدم التغيير)" dir="ltr">
+              </div>
+              <div class="field">
+                <label>معرف الصوت (ElevenLabs Voice ID)</label>
+                <div style="display:flex;gap:6px">
+                  <input id="setElevenVoiceId" class="input" placeholder="pNInz6obpgDQGcFmaJgB" dir="ltr" style="flex:1">
+                  <button type="button" class="btn btn-sm btn-info" onclick="testElevenVoice(this)">🎙️ اختبار</button>
+                </div>
+              </div>
+              <label class="toggle-row">
+                <div>
+                  <b>إرسال فوكال ذكي (ElevenLabs) تلقائياً في مراحل التوصيل</b>
+                  <div class="text-muted" style="font-size:12px">يبعث رسالة صوتية بالدارجة للزبون عند الوصول للولاية / المكتب / الموزع</div>
+                </div>
+                <input id="setAutoVoiceTracking" type="checkbox">
+              </label>
               <label class="toggle-row">
                 <div>
                   <b>استرجاع طلبات الـ Draft تلقائياً عبر واتساب</b>

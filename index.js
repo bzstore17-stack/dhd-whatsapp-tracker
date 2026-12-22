@@ -761,6 +761,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         shopifyAdminConfigured: Boolean(appSettings.shopifyAdminToken || process.env.SHOPIFY_ADMIN_TOKEN),
         autoRecoverDrafts: appSettings.autoRecoverDrafts !== false,
         telegramBotConfigured: Boolean(telegramBot.getTelegramToken(appSettings, config)),
+        elevenlabsVoiceId: appSettings.elevenlabsVoiceId || 'pNInz6obpgDQGcFmaJgB',
+        autoVoiceTracking: appSettings.autoVoiceTracking !== false,
+        elevenlabsConfigured: Boolean(process.env.ELEVENLABS_API_KEY || appSettings.elevenlabsApiKey || config.elevenlabs_api_key),
         staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, role: u.role || 'confirm_only', createdAt: u.createdAt }))
     };
 
@@ -1708,6 +1711,15 @@ const server = http.createServer(async (req, res) => {
             if (b.telegramBotToken !== undefined && String(b.telegramBotToken).trim()) {
                 patch.telegramBotToken = String(b.telegramBotToken).trim();
             }
+            if (b.elevenlabsApiKey !== undefined && String(b.elevenlabsApiKey).trim()) {
+                patch.elevenlabsApiKey = String(b.elevenlabsApiKey).trim();
+            }
+            if (b.elevenlabsVoiceId !== undefined) {
+                patch.elevenlabsVoiceId = String(b.elevenlabsVoiceId || '').trim() || 'pNInz6obpgDQGcFmaJgB';
+            }
+            if (b.autoVoiceTracking !== undefined) {
+                patch.autoVoiceTracking = Boolean(b.autoVoiceTracking);
+            }
             if (b.dashboardPin && String(b.dashboardPin).trim()) {
                 patch.dashboardPin = String(b.dashboardPin).trim();
             }
@@ -1916,6 +1928,19 @@ const server = http.createServer(async (req, res) => {
             await db.upsert('product_research', doc);
             await logActivity(actor, 'حفظ منتج في Product Research', doc.nameAr);
             return sendJson(res, 200, { ok: true, item: doc });
+        }
+
+        if (pathname === '/api/voice/test' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const phone = b.phone || getAdminPhones()[0] || config.my_phone_number;
+            const waId = formatWhatsAppNumber(phone);
+            if (!waId || !isConnected) return sendJson(res, 400, { error: 'واتساب غير متصل أو رقم غير صالح' });
+            const txt = String(b.text || `السلام عليكم، هذا اختبار للفوكال الذكي من متجر ${getStoreName()}. طلبيتك راهي في الطريق وستصلك قريباً إن شاء الله.`).trim();
+            const ok = await sendVoiceNote(waId, txt);
+            return ok
+                ? sendJson(res, 200, { ok: true, message: '🎙️ تم إرسال الفوكال التجريبي عبر الواتساب!' })
+                : sendJson(res, 400, { error: 'تأكد من إضافة ElevenLabs API Key الصحيح في الإعدادات' });
         }
 
         const prIdMatch = pathname.match(/^\/api\/product-research\/([^/]+)$/);
@@ -2399,8 +2424,8 @@ ${storeUrl}
                             if (history.length > 8) history.splice(0, history.length - 8);
                             global.chatHistory.set(from, history);
 
-                            const elevenKey = process.env.ELEVENLABS_API_KEY || config.elevenlabs_api_key;
-                            const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID || config.elevenlabs_voice_id;
+                            const elevenKey = process.env.ELEVENLABS_API_KEY || appSettings.elevenlabsApiKey || config.elevenlabs_api_key;
+                            const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID || appSettings.elevenlabsVoiceId || config.elevenlabs_voice_id || 'pNInz6obpgDQGcFmaJgB';
                             let sentAsVoice = false;
                             if (isAudio && elevenKey && elevenVoiceId) {
                                 try {
@@ -2456,9 +2481,33 @@ function getStockSummary(orders) {
     return summary;
 }
 
-async function notifyCustomerBoth(phone, waText, smsText) {
+async function sendVoiceNote(waId, spokenText) {
+    const elevenKey = process.env.ELEVENLABS_API_KEY || appSettings.elevenlabsApiKey || config.elevenlabs_api_key;
+    const elevenVoiceId = process.env.ELEVENLABS_VOICE_ID || appSettings.elevenlabsVoiceId || config.elevenlabs_voice_id || 'pNInz6obpgDQGcFmaJgB';
+    if (!elevenKey || !elevenVoiceId || !waId || !spokenText || !isConnected) return false;
+    try {
+        const ttsRes = await axios.post(
+            `https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`,
+            { text: spokenText, model_id: 'eleven_multilingual_v2' },
+            {
+                headers: { 'xi-api-key': elevenKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
+                responseType: 'arraybuffer',
+                timeout: 15000
+            }
+        );
+        await sock.sendMessage(waId, { audio: Buffer.from(ttsRes.data), mimetype: 'audio/mpeg', ptt: true });
+        console.log(`🎙️ ✅ تم إرسال فوكال تتبع (ElevenLabs) إلى ${waId}`);
+        return true;
+    } catch (e) {
+        console.error('⚠️ تعذر إرسال فوكال ElevenLabs:', e.message);
+        return false;
+    }
+}
+
+async function notifyCustomerBoth(phone, waText, smsText, voiceText = '') {
     let waOk = false;
     let smsOk = false;
+    let voiceOk = false;
     if (phone && waText && isConnected) {
         const waId = formatWhatsAppNumber(phone);
         if (waId) {
@@ -2466,13 +2515,16 @@ async function notifyCustomerBoth(phone, waText, smsText) {
                 await sendWhatsAppMessage(waId, waText);
                 waOk = true;
             } catch (e) {}
+            if (waOk && voiceText && appSettings.autoVoiceTracking !== false) {
+                voiceOk = await sendVoiceNote(waId, voiceText);
+            }
         }
     }
     if (phone && smsText) {
         const r = await sendCustomerSMS(phone, smsText).catch(() => ({ ok: false }));
         smsOk = Boolean(r && r.ok);
     }
-    return { waOk, smsOk };
+    return { waOk, smsOk, voiceOk };
 }
 
 // ✅ فحص كل طلبيات DHD وإرسال إشعارات المراحل الجديدة (واتساب + SMS في نفس الوقت)
@@ -2575,7 +2627,8 @@ ${driverPhoneLine}📍 الولاية/العنوان: ${n.wilayaName} — ${city
 يرجى إبقاء هاتفك قريباً منك والرد على المكالمة (أو إعادة الاتصال بالموزع) باش توصلك طلبيتك في أقرب وقت وما ترجعش للمصدر.
 شكراً لتفهمك 💚`;
             const tentSms = `${getStoreName()}: مرحباً ${customerName}، الموزع اتصل بيك لطلبية ${trackingCode} ولم يجد رد${driverPhone ? ` (هاتف الموزع: ${driverPhone})` : ''}. يرجى الرد على الهاتف (${price} دج).`;
-            const sent = await notifyCustomerBoth(customerPhone, tentativeMsg, tentSms);
+            const tentVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. الموزع تاع دي إتش دي حاول يتصل بيك بخصوص طلبيتك وما قدرش يلحقك. عيشك خلي تليفونك قريب منك ورد على المكالمة باش توصلك طلبيتك اليوم.`;
+            const sent = await notifyCustomerBoth(customerPhone, tentativeMsg, tentSms, tentVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد واتساب+SMS]: ${customerName} (${customerPhone}) - ${trackingCode}`);
             await db.markSentOrder(trackingCode, `TENTATIVE_${n.rawStatus}`);
@@ -2620,7 +2673,8 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
 يرجى التوجه إلى المكتب الموضح أعلاه لاستلام طلبيتك.
 شكراً لثقتكم بنا 💚`;
             const deskSms = `${getStoreName()}: طلبيتك ${trackingCode} وصلت إلى ${officeName} (${n.wilayaName}) - ${officeAddress}${officePhone ? ` هاتف: ${officePhone}` : ''}. المبلغ: ${price} دج. الموقع: ${officeMapsLink}`;
-            const sent = await notifyCustomerBoth(customerPhone, customerMsg, deskSms);
+            const deskVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. نبشرك بلي طلبيتك وصلت إلى مكتب دي إتش دي في ولاية ${n.wilayaName}. رانا بعثنالك عنوان المكتب والموقع في الميساج، تقدر تروح تستلمها وشكراً.`;
+            const sent = await notifyCustomerBoth(customerPhone, customerMsg, deskSms, deskVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`🏢 ✅ تم إرسال [رسالة المكتب واتساب+SMS]: ${customerName} (${customerPhone})`);
             await db.markSentOrder(trackingCode, 'DESK');
@@ -2655,7 +2709,8 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
 
 يرجى إبقاء هاتفك قريباً منك، شكراً لثقتكم بنا 💚`;
             const hubSms = `${getStoreName()}: طلبيتك ${trackingCode} وصلت إلى ولاية ${n.wilayaName} (${officeAddress}) وسيتصل بك الموزع قريباً (${price} دج).`;
-            const sent = await notifyCustomerBoth(customerPhone, hubMsg, hubSms);
+            const hubVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. طلبيتك وصلت الآن لمركز التوزيع في ولاية ${n.wilayaName}، وقريب جداً راح يتصل بيك الموزع لتسليمها.`;
+            const sent = await notifyCustomerBoth(customerPhone, hubMsg, hubSms, hubVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`📍 ✅ تم إرسال [وصول لمركز الولاية واتساب+SMS]: ${customerName} (${customerPhone})`);
             await db.markSentOrder(trackingCode, 'ARRIVED_WILAYA');
@@ -2675,7 +2730,8 @@ ${driverPhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city
 شكراً لثقتكم بنا 💚`;
             const driverSmsPart = driverPhone ? ` الموزع: ${driverName || 'المندوب'} (${driverPhone}).` : '';
             const homeSms = `${getStoreName()}: طلبيتك ${trackingCode} قيد التوصيل للبيت اليوم بـ ${n.wilayaName} (${price} دج).${driverSmsPart}`;
-            const sent = await notifyCustomerBoth(customerPhone, customerMsg, homeSms);
+            const homeVoice = `السلام عليكم ${customerName}، معك متجر ${getStoreName()}. طلبيتك اليوم راهي خارجة للتوصيل إلى منزلك في ولاية ${n.wilayaName}. رانا بعثنالك رقم الموزع في الميساج، يرجى الرد على هاتفك لاستلام الطلبية وشكراً.`;
+            const sent = await notifyCustomerBoth(customerPhone, customerMsg, homeSms, homeVoice);
             if (sent.waOk || sent.smsOk) countSent++;
             console.log(`🚗 ✅ تم إرسال [توصيل منزلي واتساب+SMS]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
             await db.markSentOrder(trackingCode, 'HOME');

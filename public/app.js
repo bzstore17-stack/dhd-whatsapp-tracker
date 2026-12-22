@@ -1081,6 +1081,10 @@ function renderSettingsAndBlacklist() {
     document.getElementById('setShopifyDomain').value = st.shopifyStoreDomain || 'bz-store-8167.myshopify.com';
     document.getElementById('setAutoRecoverDrafts').checked = st.autoRecoverDrafts !== false;
   }
+  if (document.getElementById('setElevenVoiceId')) {
+    document.getElementById('setElevenVoiceId').value = st.elevenlabsVoiceId || 'pNInz6obpgDQGcFmaJgB';
+    document.getElementById('setAutoVoiceTracking').checked = st.autoVoiceTracking !== false;
+  }
   state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
 
   const staffBody = document.getElementById('staffUsersBody');
@@ -1584,6 +1588,18 @@ async function deletePrSaved(id) {
     toast('🗑️ تم الحذف');
     await loadDashboard();
   } catch (e) { toast(e.message, true); }
+}
+
+async function testElevenVoice(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/voice/test', { method: 'POST', body: JSON.stringify({}) });
+    toast(res.message || '🎙️ تم إرسال الفوكال التجريبي!');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function confirmPartnerLedger(id) {
@@ -2158,12 +2174,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       googleSheetWebhookUrl: document.getElementById('setGoogleSheetUrl')?.value.trim() || '',
       googleSheetAutoSync: Boolean(document.getElementById('setGoogleSheetAutoSync')?.checked),
       shopifyStoreDomain: document.getElementById('setShopifyDomain')?.value.trim() || '',
-      autoRecoverDrafts: Boolean(document.getElementById('setAutoRecoverDrafts')?.checked)
+      autoRecoverDrafts: Boolean(document.getElementById('setAutoRecoverDrafts')?.checked),
+      elevenlabsVoiceId: document.getElementById('setElevenVoiceId')?.value.trim() || 'pNInz6obpgDQGcFmaJgB',
+      autoVoiceTracking: Boolean(document.getElementById('setAutoVoiceTracking')?.checked)
     };
     const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
     if (shAdm) body.shopifyAdminToken = shAdm;
     const tgTok = document.getElementById('setTelegramBotToken')?.value.trim();
     if (tgTok) body.telegramBotToken = tgTok;
+    const elKey = document.getElementById('setElevenApiKey')?.value.trim();
+    if (elKey) body.elevenlabsApiKey = elKey;
     const pin = document.getElementById('setPin').value.trim();
     if (pin) body.dashboardPin = pin;
     const metaTok = document.getElementById('setMetaAdsToken').value.trim();
@@ -2175,6 +2195,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('setPin').value = '';
       document.getElementById('setMetaAdsToken').value = '';
       if (document.getElementById('setTelegramBotToken')) document.getElementById('setTelegramBotToken').value = '';
+      if (document.getElementById('setElevenApiKey')) document.getElementById('setElevenApiKey').value = '';
       toast('✅ تم حفظ الإعدادات');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }

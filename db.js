@@ -182,6 +182,9 @@ async function getSettings(defaults = {}) {
         telegramGroupId: '',
         telegramPartner1UserId: '',
         telegramPartner2UserId: '',
+        elevenlabsApiKey: '',
+        elevenlabsVoiceId: 'pNInz6obpgDQGcFmaJgB',
+        autoVoiceTracking: true,
         staffUsers: [],
         ...defaults,
         ...(doc || {})
