@@ -18,20 +18,65 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- شاشة الدخول (تظهر فقط إذا تم تفعيل كلمة سر لوحة التحكم) -->
+  <!-- شاشة الدخول (تظهر إذا تم تفعيل كلمة سر لوحة التحكم) -->
   <div id="loginScreen" class="login-screen" style="display:none">
-    <form id="loginForm" class="login-card">
-      <div class="brand-mark" style="margin:0 auto;width:58px;height:58px;font-size:22px;">BZ</div>
-      <h2 style="margin:0">تسجيل الدخول — BZ STORE</h2>
-      <p class="text-muted" style="margin:0;font-size:13px">اختر حسابك وأدخل كلمة سر لوحة التحكم للمتابعة</p>
-      <select id="loginActorName" class="input">
-        <option value="زينو بوزكري">زينو بوزكري (الأدمن — 0772744137)</option>
-        <option value="مصطفى إبراهيمي">مصطفى إبراهيمي (الشريك — 0666473014)</option>
-      </select>
-      <input id="loginPassword" type="password" class="input" placeholder="كلمة السر / PIN" required autocomplete="current-password">
-      <button type="submit" class="btn btn-primary" style="width:100%">دخول</button>
-      <div id="loginError" class="text-red" style="font-size:13px"></div>
-    </form>
+    <div class="login-bg-glow glow-1"></div>
+    <div class="login-bg-glow glow-2"></div>
+    <div class="login-wrapper">
+      <div class="login-hero">
+        <div class="login-pill">✨ نظام إدارة التجارة الإلكترونية المتكامل</div>
+        <div class="login-hero-brand">
+          <div class="brand-mark login-logo">BZ</div>
+          <div>
+            <h1>BZ STORE</h1>
+            <span>E-Commerce Command Center • Algeria</span>
+          </div>
+        </div>
+        <p class="login-hero-desc">
+          منصة ذكية موحّدة لإدارة طلبيات متجر <b>BZ STORE</b> من لحظة الطلب في Shopify حتى التسليم والتحصيل المالي.
+        </p>
+        <div class="login-features">
+          <div class="lf-item"><span>🤖</span><div><b>تأكيد ذكي</b><small>واتساب + SMS + فوكال آلي</small></div></div>
+          <div class="lf-item"><span>🚚</span><div><b>ربط DHD Express</b><small>إرسال، تتبع، وبوردورو رسمي</small></div></div>
+          <div class="lf-item"><span>💰</span><div><b>محاسبة وشراكة</b><small>صافي الربح، الإعلانات، وتيليجرام</small></div></div>
+          <div class="lf-item"><span>📦</span><div><b>مخزون وعمال</b><small>جرد فوري، موردون، وأجور</small></div></div>
+        </div>
+      </div>
+
+      <form id="loginForm" class="login-card">
+        <div class="login-card-head">
+          <div class="brand-mark mobile-only-logo">BZ</div>
+          <h2>مرحباً بعودتك 👋</h2>
+          <p class="text-muted">أدخل رمز الدخول للوصول إلى لوحة تحكم <b>BZ STORE</b></p>
+        </div>
+
+        <div class="login-field">
+          <label for="loginActorName">👤 الحساب / المسؤول</label>
+          <select id="loginActorName" class="input" onchange="toggleStaffEmailField(this.value)">
+            <option value="زينو بوزكري">زينو بوزكري (الأدمن — 0772744137)</option>
+            <option value="مصطفى إبراهيمي">مصطفى إبراهيمي (الشريك — 0666473014)</option>
+            <option value="__staff__">👨‍💼 دخول موظف بالإيميل / حساب خاص</option>
+          </select>
+        </div>
+
+        <div id="loginEmailWrap" class="login-field" style="display:none">
+          <label for="loginEmailOrUser">📧 الإيميل أو اسم الموظف</label>
+          <input id="loginEmailOrUser" type="text" class="input" placeholder="مثال: sara@bzstore.dz" autocomplete="username">
+        </div>
+
+        <div class="login-field">
+          <label for="loginPassword">🔑 رمز الدخول (PIN / كلمة السر)</label>
+          <div class="pw-wrap">
+            <input id="loginPassword" type="password" class="input" placeholder="أدخل رمز الدخول..." required autocomplete="current-password">
+            <button type="button" class="pw-toggle" onclick="toggleLoginPassword()" title="إظهار / إخفاء">👁️</button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary login-submit-btn">🔐 دخول إلى BZ STORE</button>
+        <div id="loginError" class="text-red" style="font-size:13px;min-height:18px"></div>
+        <div class="login-foot-note">🔒 نظام محمي — جميع العمليات مسجّلة باسم المسؤول</div>
+      </form>
+    </div>
   </div>
 
   <div class="app-shell">

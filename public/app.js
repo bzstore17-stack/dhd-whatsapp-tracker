@@ -2176,14 +2176,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     const errEl = document.getElementById('loginError');
     errEl.textContent = '';
-    const chosenActor = document.getElementById('loginActorName')?.value || 'زينو بوزكري';
+    const selActor = document.getElementById('loginActorName')?.value || 'زينو بوزكري';
+    const emailOrUser = document.getElementById('loginEmailOrUser')?.value.trim() || '';
+    const isStaffMode = selActor === '__staff__';
+    const chosenActor = isStaffMode ? (emailOrUser || 'موظف') : selActor;
     localStorage.setItem('bz_actor_name', chosenActor);
     try {
       const loginRes = await api('/api/login', {
         method: 'POST',
-        body: JSON.stringify({ password: document.getElementById('loginPassword').value, actorName: chosenActor })
+        body: JSON.stringify({
+          password: document.getElementById('loginPassword').value,
+          username: isStaffMode ? emailOrUser : '',
+          actorName: chosenActor
+        })
       });
-      if (loginRes.role === 'confirm_only' && loginRes.name) {
+      if ((loginRes.role === 'confirm_only' || loginRes.role === 'tracking_only') && loginRes.name) {
         localStorage.setItem('bz_actor_name', loginRes.name);
       }
       document.getElementById('loginScreen').style.display = 'none';
@@ -2846,6 +2853,17 @@ async function notifyReturnResell(returnTracking, candidateId, btn) {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+function toggleStaffEmailField(val) {
+  const wrap = document.getElementById('loginEmailWrap');
+  if (wrap) wrap.style.display = val === '__staff__' ? 'flex' : 'none';
+}
+
+function toggleLoginPassword() {
+  const inp = document.getElementById('loginPassword');
+  if (!inp) return;
+  inp.type = inp.type === 'password' ? 'text' : 'password';
 }
 
 async function markReturnResellDone(returnTracking, candidateId, btn) {
