@@ -326,20 +326,23 @@ function parseShopifyDraftOrder(payload, settings = {}) {
 
 function buildDraftRecoveryMessage(order, storeName = 'BZ STORE') {
     const honor = getHonorific(order.customerName);
+    const productLabel = (order.items || [])
+        .map((i) => String(i.name || '').trim())
+        .filter(Boolean)
+        .join(' و ') || 'المنتج';
     const itemsLines = (order.items || [])
         .map((i) => `• ${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}`)
         .join('\n');
     return (
 `مرحباً ${honor} *${order.customerName}* 👋
 
-لاحظنا أنك بدأت طلبية من متجر *${storeName}* (رقم *${order.shopifyOrderName || order.reference}*) ومازال ما تأكدتش:
+راك درت معانا طلبية من متجر *${storeName}*، وحبينا نأكدو الطلبية نتاعك تاع *${productLabel}*:
 
 ${itemsLines || '• طلبية جديدة'}
 📍 الولاية: *${order.wilaya}* — ${order.commune}
 💰 السعر: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
 
-إذا مازلت حاب تكمل الطلبية وتصلك مع *DHD Express*:
-✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن، شكراً لك ${honor}! 💚`
+✅ إذا راك حاب نأكدوها وتصلك مع *DHD Express*، أرسل رقم *1* أو كلمة *نعم* الآن، شكراً لك ${honor}! 💚`
     );
 }
 
