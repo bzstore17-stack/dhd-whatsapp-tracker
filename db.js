@@ -22,6 +22,7 @@ const COLLECTIONS = [
     'suppliers',
     'workers',
     'worker_logs',
+    'social_posts',
     'settings'
 ];
 
@@ -173,6 +174,10 @@ async function getSettings(defaults = {}) {
         metaPageToken: '',
         metaAutoReply: true,
         metaAutoCommentReply: true,
+        facebookPageId: '',
+        instagramBusinessId: '',
+        autoSocialPublish: false,
+        socialPublishTime: '18:00',
         autoFollowUp: true,
         followUpDelayMinutes: 120,
         partner1Name: 'زينو بوزكري',

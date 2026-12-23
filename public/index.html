@@ -97,6 +97,7 @@
         <button class="nav-btn" data-view="finance"><span class="nav-icon">💰</span> الحساب المالي</button>
         <button class="nav-btn" data-view="partners"><span class="nav-icon">🤝</span> شراكة عمل (تيليجرام)</button>
         <button class="nav-btn" data-view="research"><span class="nav-icon">🔎</span> Product Research</button>
+        <button class="nav-btn" data-view="social"><span class="nav-icon">📱</span> النشر التلقائي (FB &amp; IG)</button>
         <button class="nav-btn" data-view="workers"><span class="nav-icon">👷</span> العمال والأجور</button>
         <button class="nav-btn" data-view="agents"><span class="nav-icon">🤖</span> الموظفين الذكيين</button>
         <button class="nav-btn" data-view="settings"><span class="nav-icon">⚙️</span> الربط والإعدادات</button>
@@ -956,6 +957,24 @@
                   <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input id="setMetaAutoCommentReply" type="checkbox"> تفعيل الرد على التعليقات + إرسال الخاص للطلب</label>
                   <a href="/reply-old-messenger" target="_blank" class="btn btn-sm btn-info">🔄 الرد على رسائل الماسنجر غير المجابة</a>
                 </div>
+                <div class="grid-2" style="gap:8px;margin-top:10px">
+                  <div>
+                    <label style="font-size:12px">معرف صفحة فيسبوك (Facebook Page ID)</label>
+                    <input id="setFacebookPageId" class="input" placeholder="تلقائي أو مثال: 1234567890" dir="ltr">
+                  </div>
+                  <div>
+                    <label style="font-size:12px">معرف حساب إنستغرام للأعمال (IG Business ID)</label>
+                    <input id="setInstagramBusinessId" class="input" placeholder="تلقائي أو مثال: 178414..." dir="ltr">
+                  </div>
+                  <div>
+                    <label style="font-size:12px">ساعة النشر اليومي التلقائي (HH:MM)</label>
+                    <input id="setSocialPublishTime" class="input" value="18:00" placeholder="18:00">
+                  </div>
+                  <div style="display:flex;align-items:flex-end;gap:8px">
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input id="setAutoSocialPublish" type="checkbox"> تفعيل النشر اليومي التلقائي في FB و IG</label>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="detectSocialPagesNow(this)">🔍 جلب الصفحة وإنستغرام</button>
+                  </div>
+                </div>
               </div>
               <div class="field">
                 <label>تأخير التذكير التلقائي للطلبيات المعلقة (بالدقائق)</label>
@@ -1129,6 +1148,87 @@
         </div>
       </section>
 
+      <!-- ===== 7.5. النشر التلقائي اليومي على فيسبوك وإنستغرام ===== -->
+      <section id="view-social" class="view">
+        <div class="topbar">
+          <div>
+            <h2>📱 النشر التلقائي اليومي (فيسبوك وإنستغرام)</h2>
+            <p>اربط صفحة فيسبوك وحساب إنستغرام وانشر يومياً تلقائياً عن منتجات متجرك BZ STORE</p>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" class="btn btn-info" onclick="detectSocialPagesNow(this)">🔍 ربط وجلب الصفحة وإنستغرام</button>
+          </div>
+        </div>
+
+        <div id="socialStatusBar" class="alert-banner" style="margin-bottom:14px"></div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>✍️ إنشاء / جدولة منشور منتج</h3></div>
+            <form id="socialPostForm" style="display:flex;flex-direction:column;gap:10px">
+              <div class="field">
+                <label>اختر منتجاً من المخزون (أو اكتب اسمه بالأسفل)</label>
+                <select id="socProdSelect" class="input" onchange="fillSocialFromInventory(this.value)">
+                  <option value="">-- اختر من المخزون --</option>
+                </select>
+              </div>
+              <div class="grid-2" style="gap:8px">
+                <div class="field">
+                  <label>اسم المنتج *</label>
+                  <input id="socProdName" class="input" required placeholder="مثال: حاملة أحذية 5 رفوف">
+                </div>
+                <div class="field">
+                  <label>السعر (دج)</label>
+                  <input id="socProdPrice" type="number" min="0" class="input" placeholder="25000">
+                </div>
+              </div>
+              <div class="field">
+                <label>صورة المنتج (مطلوبة للنشر في إنستغرام — رابط أو رفع صورة)</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <input id="socImageUrl" class="input" placeholder="https://... أو ارفع صورة من جهازك" dir="ltr" style="flex:1">
+                  <label class="btn btn-sm btn-info" style="cursor:pointer;margin:0">
+                    📷 رفع صورة
+                    <input type="file" accept="image/*" style="display:none" onchange="uploadSocialImage(this)">
+                  </label>
+                </div>
+              </div>
+              <div class="field">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                  <label style="margin:0">نص المنشور (Caption) *</label>
+                  <button type="button" class="btn btn-sm btn-warn" onclick="generateSocialCaptionNow(this)">✨ توليد وصف بالدارجة بالذكاء الاصطناعي</button>
+                </div>
+                <textarea id="socCaption" class="input" rows="5" required placeholder="اكتب وصف المنشور أو اضغط زر التوليد بالذكاء الاصطناعي..."></textarea>
+              </div>
+              <div style="display:flex;gap:16px;flex-wrap:wrap">
+                <label style="display:flex;align-items:center;gap:6px;font-size:13px"><input id="socPubFb" type="checkbox" checked> نشر في صفحة فيسبوك 📘</label>
+                <label style="display:flex;align-items:center;gap:6px;font-size:13px"><input id="socPubIg" type="checkbox" checked> نشر في إنستغرام 📸</label>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-primary" style="flex:1" onclick="submitSocialPost(true, this)">🚀 نشر الآن فوراً</button>
+                <button type="button" class="btn btn-info" style="flex:1" onclick="submitSocialPost(false, this)">📅 حفظ للنشر اليومي التلقائي</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h3>📋 قائمة النشر اليومي وسجل المنشورات (<span id="socialPostsCount">0</span>)</h3></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>المنتج</th>
+                    <th>المنصات</th>
+                    <th>الحالة</th>
+                    <th>إجراءات</th>
+                  </tr>
+                </thead>
+                <tbody id="socialPostsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ===== 7. العمال والأجور + بوت رسائل العمال ===== -->
       <section id="view-workers" class="view">
         <div class="topbar">
@@ -1218,6 +1318,7 @@
     <button class="active" data-view="overview"><span>📊</span> الرئيسية</button>
     <button data-view="orders"><span>📦</span> الطلبيات</button>
     <button data-view="research"><span>🔎</span> بحث منتجات</button>
+    <button data-view="social"><span>📱</span> النشر</button>
     <button data-view="workers"><span>👷</span> العمال</button>
     <button data-view="partners"><span>🤝</span> شراكة</button>
     <button data-view="inventory"><span>🏪</span> المخزون</button>

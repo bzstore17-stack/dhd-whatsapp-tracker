@@ -13,6 +13,7 @@ const metaAds = require('./metaAds');
 const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
+const socialPublisher = require('./socialPublisher');
 const { computeFinancialSummary, computeReturnResellMatches, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, getHonorific, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders, fetchRecentShopifyOrders, fulfillShopifyOrder, cancelShopifyOrder } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
@@ -707,7 +708,7 @@ async function runAutoFollowUpCycle() {
 
 async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
     const isStaffOnly = sessionUser && (sessionUser.role === 'confirm_only' || sessionUser.role === 'tracking_only');
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers, workers, workerLogs] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers, workers, workerLogs, socialPosts] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -721,7 +722,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         db.list('product_research'),
         db.list('suppliers'),
         db.list('workers'),
-        db.list('worker_logs')
+        db.list('worker_logs'),
+        db.list('social_posts')
     ]);
 
     const summary = computeFinancialSummary({
@@ -762,6 +764,10 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         metaCurrencyRate: appSettings.metaCurrencyRate ?? 245,
         metaAutoReply: appSettings.metaAutoReply !== false,
         metaAutoCommentReply: appSettings.metaAutoCommentReply !== false,
+        facebookPageId: appSettings.facebookPageId || '',
+        instagramBusinessId: appSettings.instagramBusinessId || '',
+        autoSocialPublish: Boolean(appSettings.autoSocialPublish),
+        socialPublishTime: appSettings.socialPublishTime || '18:00',
         metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config)),
         googleSheetWebhookUrl: isStaffOnly ? '' : (appSettings.googleSheetWebhookUrl || ''),
         googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
@@ -836,7 +842,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         productResearch: isStaffOnly ? [] : productResearchList.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
         suppliers: isStaffOnly ? [] : suppliers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
         workers: isStaffOnly ? [] : workers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
-        workerLogs: isStaffOnly ? [] : workerLogs.slice().sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0))
+        workerLogs: isStaffOnly ? [] : workerLogs.slice().sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0)),
+        socialPosts: isStaffOnly ? [] : socialPosts.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
     };
 }
 
@@ -1096,6 +1103,19 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 }
                 return;
             }
+        }
+
+        if (pathname.startsWith('/uploads/social/') && req.method === 'GET') {
+            const fname = path.basename(decodeURIComponent(pathname.replace('/uploads/social/', ''))).replace(/[^a-zA-Z0-9._-]/g, '');
+            const fpath = path.join(__dirname, 'data', 'social_uploads', fname);
+            if (!fname || !fs.existsSync(fpath)) {
+                res.writeHead(404);
+                return res.end('Not found');
+            }
+            const ext = path.extname(fname).toLowerCase();
+            const mime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+            res.writeHead(200, { 'Content-Type': mime });
+            return fs.createReadStream(fpath).pipe(res);
         }
 
         // 📁 الملفات الثابتة للوحة التحكم وتطبيق الهاتف (PWA)
@@ -1900,6 +1920,10 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             }
             if (b.metaAutoReply !== undefined) patch.metaAutoReply = Boolean(b.metaAutoReply);
             if (b.metaAutoCommentReply !== undefined) patch.metaAutoCommentReply = Boolean(b.metaAutoCommentReply);
+            if (b.facebookPageId !== undefined) patch.facebookPageId = String(b.facebookPageId || '').trim();
+            if (b.instagramBusinessId !== undefined) patch.instagramBusinessId = String(b.instagramBusinessId || '').trim();
+            if (b.autoSocialPublish !== undefined) patch.autoSocialPublish = Boolean(b.autoSocialPublish);
+            if (b.socialPublishTime !== undefined) patch.socialPublishTime = String(b.socialPublishTime || '18:00').trim() || '18:00';
             appSettings = await db.saveSettings(patch);
             if (patch.telegramBotToken) {
                 await telegramBot.initTelegramWebhook(patch.telegramBotToken, getPublicBaseUrl());
@@ -2297,6 +2321,92 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             return sendJson(res, 200, { ok: true });
         }
 
+        // 📱 النشر التلقائي اليومي على فيسبوك وإنستغرام
+        if (pathname === '/api/social/detect-pages' && req.method === 'POST') {
+            const pageToken = process.env.META_PAGE_TOKEN || appSettings.metaPageToken || config.meta_page_token;
+            if (!pageToken) return sendJson(res, 400, { error: 'أضف Meta Page Access Token في الإعدادات أولاً' });
+            const detected = await socialPublisher.detectMetaPagesAndInstagram(pageToken);
+            appSettings = await db.saveSettings({
+                facebookPageId: detected.facebookPageId || appSettings.facebookPageId,
+                instagramBusinessId: detected.instagramBusinessId || appSettings.instagramBusinessId
+            });
+            return sendJson(res, 200, { ok: true, ...detected });
+        }
+
+        if (pathname === '/api/social/generate-caption' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+            const caption = await socialPublisher.generateProductPostCaption({
+                productName: b.productName,
+                priceDzd: b.priceDzd,
+                storeName: getStoreName(),
+                storeUrl: getStoreUrl()
+            }, geminiKey);
+            return sendJson(res, 200, { ok: true, caption });
+        }
+
+        if (pathname === '/api/social/upload-image' && req.method === 'POST') {
+            const raw = await readRawBody(req, 6 * 1024 * 1024);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const dataUrl = String(b.dataUrl || '');
+            const m = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+            if (!m) return sendJson(res, 400, { error: 'صيغة الصورة غير مدعومة (PNG/JPG/WEBP)' });
+            const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+            const dir = path.join(__dirname, 'data', 'social_uploads');
+            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            const fname = `post_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+            fs.writeFileSync(path.join(dir, fname), Buffer.from(m[2], 'base64'));
+            const publicUrl = `${getPublicBaseUrl()}/uploads/social/${fname}`;
+            return sendJson(res, 200, { ok: true, imageUrl: publicUrl });
+        }
+
+        if (pathname === '/api/social/posts' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const caption = String(b.caption || '').trim();
+            if (!caption) return sendJson(res, 400, { error: 'اكتب وصف المنشور أو ولّده بالذكاء الاصطناعي' });
+            const post = {
+                _id: db.genId('soc'),
+                productName: String(b.productName || 'منتج').trim(),
+                priceDzd: Number(b.priceDzd) || 0,
+                imageUrl: String(b.imageUrl || '').trim(),
+                caption,
+                publishFacebook: b.publishFacebook !== false,
+                publishInstagram: b.publishInstagram !== false,
+                status: 'scheduled',
+                fbPostId: '',
+                igPostId: '',
+                error: '',
+                createdBy: actor,
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('social_posts', post);
+            if (b.publishNow) {
+                const resPub = await publishSocialPostNow(post);
+                await logActivity(actor, 'نشر منشور منتج (FB/IG)', post.productName);
+                return sendJson(res, 200, { ok: resPub.ok, post: resPub.post, message: resPub.message });
+            }
+            await logActivity(actor, 'جدولة منشور للنشر اليومي', post.productName);
+            return sendJson(res, 200, { ok: true, post, message: '📅 تم حفظ المنشور في قائمة النشر التلقائي اليومي' });
+        }
+
+        const socPubMatch = pathname.match(/^\/api\/social\/posts\/([^/]+)\/publish$/);
+        if (socPubMatch && req.method === 'POST') {
+            const post = await db.get('social_posts', decodeURIComponent(socPubMatch[1]));
+            if (!post) return sendJson(res, 404, { error: 'المنشور غير موجود' });
+            const resPub = await publishSocialPostNow(post);
+            await logActivity(getActorName(req, sessionUser), 'نشر منشور مجدول الآن', post.productName);
+            return sendJson(res, 200, { ok: resPub.ok, post: resPub.post, message: resPub.message });
+        }
+
+        const socDelMatch = pathname.match(/^\/api\/social\/posts\/([^/]+)$/);
+        if (socDelMatch && req.method === 'DELETE') {
+            await db.remove('social_posts', decodeURIComponent(socDelMatch[1]));
+            return sendJson(res, 200, { ok: true });
+        }
+
         // 🔔 إرسال التنبيهات الذكية فوراً على الواتساب وتيليجرام
         if (pathname === '/api/smart-alerts/dispatch' && req.method === 'POST') {
             const sentCount = await dispatchSmartAlerts(true);
@@ -2572,6 +2682,108 @@ server.listen(PORT, () => {
 });
 
 // 🚀 تشغيل واتساب عبر Baileys (سريع وبدون كروم)
+async function publishSocialPostNow(post) {
+    const pageToken = process.env.META_PAGE_TOKEN || appSettings.metaPageToken || config.meta_page_token;
+    if (!pageToken) {
+        post.status = 'failed';
+        post.error = 'ناقص Meta Page Access Token في الإعدادات';
+        await db.upsert('social_posts', post);
+        return { ok: false, post, message: `⚠️ ${post.error}` };
+    }
+    let fbId = appSettings.facebookPageId || '';
+    let igId = appSettings.instagramBusinessId || '';
+    if (!fbId || (post.publishInstagram && !igId)) {
+        try {
+            const det = await socialPublisher.detectMetaPagesAndInstagram(pageToken);
+            fbId = fbId || det.facebookPageId;
+            igId = igId || det.instagramBusinessId;
+            if (fbId || igId) {
+                appSettings = await db.saveSettings({ facebookPageId: fbId, instagramBusinessId: igId });
+            }
+        } catch (e) {}
+    }
+
+    const errors = [];
+    if (post.publishFacebook) {
+        const rFb = await socialPublisher.publishToFacebookPage({
+            pageId: fbId,
+            pageToken,
+            caption: post.caption,
+            imageUrl: post.imageUrl
+        });
+        if (rFb.ok) post.fbPostId = rFb.id;
+        else errors.push(`FB: ${rFb.error}`);
+    }
+    if (post.publishInstagram) {
+        const rIg = await socialPublisher.publishToInstagram({
+            igUserId: igId,
+            pageToken,
+            caption: post.caption,
+            imageUrl: post.imageUrl
+        });
+        if (rIg.ok) post.igPostId = rIg.id;
+        else errors.push(`IG: ${rIg.error}`);
+    }
+
+    const anyOk = Boolean(post.fbPostId || post.igPostId);
+    post.status = anyOk ? 'published' : 'failed';
+    post.error = errors.join(' | ');
+    post.publishedAt = anyOk ? new Date().toISOString() : '';
+    await db.upsert('social_posts', post);
+
+    const summaryMsg = anyOk
+        ? `📣 تم نشر منشور "${post.productName}"${post.fbPostId ? ' على فيسبوك' : ''}${post.igPostId ? ' وإنستغرام' : ''}!${errors.length ? ` (تنبيه: ${errors.join(' | ')})` : ''}`
+        : `⚠️ تعذر النشر: ${errors.join(' | ')}`;
+    return { ok: anyOk, post, message: summaryMsg };
+}
+
+async function runDailySocialPublishCycle() {
+    try {
+        const posts = await db.list('social_posts');
+        const nextPost = posts
+            .filter((p) => p.status === 'scheduled')
+            .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0))[0];
+
+        let targetPost = nextPost;
+        if (!targetPost) {
+            const inv = await db.list('inventory');
+            if (inv.length === 0) return;
+            const dayIdx = Math.floor(Date.now() / 86400000) % inv.length;
+            const prod = inv[dayIdx];
+            const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+            const caption = await socialPublisher.generateProductPostCaption({
+                productName: prod.name,
+                priceDzd: prod.sellPrice,
+                storeName: getStoreName(),
+                storeUrl: getStoreUrl()
+            }, geminiKey);
+            targetPost = {
+                _id: db.genId('soc'),
+                productName: prod.name,
+                priceDzd: Number(prod.sellPrice) || 0,
+                imageUrl: String(prod.imageUrl || '').trim(),
+                caption,
+                publishFacebook: true,
+                publishInstagram: Boolean(prod.imageUrl),
+                status: 'scheduled',
+                fbPostId: '',
+                igPostId: '',
+                error: '',
+                createdBy: 'النشر اليومي التلقائي',
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('social_posts', targetPost);
+        }
+
+        const resPub = await publishSocialPostNow(targetPost);
+        if (resPub.ok) {
+            await sendAdminAlert(`📣 *النشر التلقائي اليومي (FB & IG)*\n\n🛍️ المنتج: *${targetPost.productName}*\n${resPub.message}`).catch(() => {});
+        }
+    } catch (e) {
+        console.error('⚠️ خطأ في النشر اليومي التلقائي:', e.message);
+    }
+}
+
 async function startWhatsApp() {
     const {
         default: makeWASocket,
@@ -2746,6 +2958,11 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                     if (currentTime === tgHour && lastCheckedMinute !== `tg_${currentTime}`) {
                         lastCheckedMinute = `tg_${currentTime}`;
                         sendTelegramNightlyReport();
+                    }
+                    const socHour = appSettings.socialPublishTime || '18:00';
+                    if (appSettings.autoSocialPublish && currentTime === socHour && lastCheckedMinute !== `soc_${currentTime}`) {
+                        lastCheckedMinute = `soc_${currentTime}`;
+                        runDailySocialPublishCycle();
                     }
                     if (!isConnected) return;
                     if ((config.scheduled_times || []).includes(currentTime) && lastCheckedMinute !== currentTime) {

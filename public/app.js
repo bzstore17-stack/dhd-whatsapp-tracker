@@ -1227,6 +1227,12 @@ function renderSettingsAndBlacklist() {
     document.getElementById('setMetaAutoReply').checked = st.metaAutoReply !== false;
     document.getElementById('setMetaAutoCommentReply').checked = st.metaAutoCommentReply !== false;
   }
+  if (document.getElementById('setFacebookPageId')) {
+    document.getElementById('setFacebookPageId').value = st.facebookPageId || '';
+    document.getElementById('setInstagramBusinessId').value = st.instagramBusinessId || '';
+    document.getElementById('setSocialPublishTime').value = st.socialPublishTime || '18:00';
+    document.getElementById('setAutoSocialPublish').checked = Boolean(st.autoSocialPublish);
+  }
   if (document.getElementById('setGoogleSheetUrl')) {
     document.getElementById('setGoogleSheetUrl').value = st.googleSheetWebhookUrl || '';
     document.getElementById('setGoogleSheetAutoSync').checked = Boolean(st.googleSheetAutoSync);
@@ -1299,7 +1305,7 @@ function renderSettingsAndBlacklist() {
 function applyRolePermissions() {
   const role = state.dashboard?.userRole || 'admin';
   const isStaffOnly = role === 'confirm_only' || role === 'tracking_only';
-  ['overview', 'inventory', 'finance', 'partners', 'research', 'workers', 'agents', 'settings'].forEach((v) => {
+  ['overview', 'inventory', 'finance', 'partners', 'research', 'social', 'workers', 'agents', 'settings'].forEach((v) => {
     document.querySelectorAll(`[data-view="${v}"]`).forEach((btn) => {
       if (v === 'overview' || v === 'agents') {
         btn.style.display = isStaffOnly ? 'none' : '';
@@ -1412,6 +1418,7 @@ function renderAll() {
   renderFinance();
   renderPartnerLedger();
   renderProductResearchSaved();
+  renderSocialPublisher();
   renderWorkers();
   renderSettingsAndBlacklist();
 }
@@ -2407,6 +2414,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (metaPageTok) body.metaPageToken = metaPageTok;
     body.metaAutoReply = Boolean(document.getElementById('setMetaAutoReply')?.checked ?? true);
     body.metaAutoCommentReply = Boolean(document.getElementById('setMetaAutoCommentReply')?.checked ?? true);
+    body.facebookPageId = document.getElementById('setFacebookPageId')?.value.trim() || '';
+    body.instagramBusinessId = document.getElementById('setInstagramBusinessId')?.value.trim() || '';
+    body.socialPublishTime = document.getElementById('setSocialPublishTime')?.value.trim() || '18:00';
+    body.autoSocialPublish = Boolean(document.getElementById('setAutoSocialPublish')?.checked);
     body.metaAdAccountId = document.getElementById('setMetaAccountId').value.trim();
     body.metaCurrencyRate = Number(document.getElementById('setMetaRate').value) || 245;
     try {
@@ -2886,6 +2897,158 @@ async function lockDashboardScreen() {
   if (pw) pw.value = '';
   const ls = document.getElementById('loginScreen');
   if (ls) ls.style.display = 'grid';
+}
+
+function renderSocialPublisher() {
+  const st = state.dashboard?.settings || {};
+  const inv = state.dashboard?.inventory || [];
+  const posts = state.dashboard?.socialPosts || [];
+
+  const bar = document.getElementById('socialStatusBar');
+  if (bar) {
+    const hasToken = state.dashboard?.status?.metaConfigured;
+    bar.className = `alert-banner ${hasToken && st.facebookPageId ? 'success' : ''}`;
+    bar.innerHTML = `
+      <span>📘 فيسبوك: <b>${esc(st.facebookPageId || 'غير مربوط')}</b> • 📸 إنستغرام: <b>${esc(st.instagramBusinessId || 'غير مربوط')}</b> • ⏰ النشر اليومي: <b>${st.autoSocialPublish ? `مفعّل (${esc(st.socialPublishTime || '18:00')})` : 'متوقف (فعّله من الإعدادات)'}</b></span>
+    `;
+  }
+
+  const sel = document.getElementById('socProdSelect');
+  if (sel) {
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">-- اختر منتجاً من المخزون --</option>' +
+      inv.map((p) => `<option value="${esc(p._id)}">${esc(p.name)} (${fmtMoney(p.sellPrice || 0)})</option>`).join('');
+    if (prev) sel.value = prev;
+  }
+
+  const cnt = document.getElementById('socialPostsCount');
+  if (cnt) cnt.textContent = posts.length;
+
+  const tbody = document.getElementById('socialPostsBody');
+  if (tbody) {
+    tbody.innerHTML = posts.length === 0
+      ? '<tr><td colspan="4" class="empty">لا توجد منشورات بعد — أنشئ منشوراً جديداً للنشر الآن أو يومياً.</td></tr>'
+      : posts.map((p) => {
+        const stBadge = p.status === 'published'
+          ? '<span class="badge badge-green">✅ منشور</span>'
+          : (p.status === 'failed' ? '<span class="badge badge-red">❌ تعذر</span>' : '<span class="badge badge-amber">📅 مجدول يومياً</span>');
+        const plats = `${p.publishFacebook ? '📘 FB ' : ''}${p.publishInstagram ? '📸 IG' : ''}`;
+        return `<tr>
+          <td><b>${esc(p.productName)}</b><div class="text-muted" style="font-size:11.5px">${esc(String(p.caption || '').slice(0, 60))}...</div>${p.error ? `<div class="text-red" style="font-size:11px">${esc(p.error)}</div>` : ''}</td>
+          <td>${plats}</td>
+          <td>${stBadge}${p.publishedAt ? `<div class="text-muted" style="font-size:11px">${fmtDate(p.publishedAt)}</div>` : ''}</td>
+          <td><div class="actions-cell">
+            <button class="btn btn-sm btn-primary" onclick="publishQueuedSocialPost('${esc(p._id)}', this)">🚀 نشر</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteSocialPost('${esc(p._id)}')">🗑️</button>
+          </div></td>
+        </tr>`;
+      }).join('');
+  }
+}
+
+function fillSocialFromInventory(id) {
+  const p = (state.dashboard?.inventory || []).find((x) => x._id === id);
+  if (!p) return;
+  document.getElementById('socProdName').value = p.name || '';
+  document.getElementById('socProdPrice').value = p.sellPrice || 0;
+  if (p.imageUrl) document.getElementById('socImageUrl').value = p.imageUrl;
+}
+
+async function detectSocialPagesNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/social/detect-pages', { method: 'POST', body: JSON.stringify({}) });
+    toast(`✅ تم الربط: ${res.facebookPageName || res.facebookPageId}${res.instagramUsername ? ` + IG: @${res.instagramUsername}` : ''}`);
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function uploadSocialImage(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const res = await api('/api/social/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl: reader.result })
+      });
+      document.getElementById('socImageUrl').value = res.imageUrl;
+      toast('✅ تم رفع صورة المنتج بنجاح');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function generateSocialCaptionNow(btn) {
+  const productName = document.getElementById('socProdName').value.trim();
+  const priceDzd = Number(document.getElementById('socProdPrice').value) || 0;
+  if (!productName) return toast('⚠️ اكتب اسم المنتج أولاً', true);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/social/generate-caption', {
+      method: 'POST',
+      body: JSON.stringify({ productName, priceDzd })
+    });
+    document.getElementById('socCaption').value = res.caption || '';
+    toast('✨ تم توليد الوصف التسويقي بالدارجة');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function submitSocialPost(publishNow, btn) {
+  const productName = document.getElementById('socProdName').value.trim();
+  const priceDzd = Number(document.getElementById('socProdPrice').value) || 0;
+  const imageUrl = document.getElementById('socImageUrl').value.trim();
+  const caption = document.getElementById('socCaption').value.trim();
+  const publishFacebook = document.getElementById('socPubFb').checked;
+  const publishInstagram = document.getElementById('socPubIg').checked;
+  if (!productName || !caption) return toast('⚠️ اكتب اسم المنتج ونص المنشور', true);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/social/posts', {
+      method: 'POST',
+      body: JSON.stringify({ productName, priceDzd, imageUrl, caption, publishFacebook, publishInstagram, publishNow })
+    });
+    toast(res.message || '✅ تم بنجاح', !res.ok);
+    if (res.ok) document.getElementById('socialPostForm').reset();
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function publishQueuedSocialPost(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(`/api/social/posts/${encodeURIComponent(id)}/publish`, { method: 'POST', body: JSON.stringify({}) });
+    toast(res.message || '✅ تم النشر', !res.ok);
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteSocialPost(id) {
+  if (!confirm('حذف هذا المنشور؟')) return;
+  try {
+    await api(`/api/social/posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('🗑️ تم الحذف');
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function markReturnResellDone(returnTracking, candidateId, btn) {
