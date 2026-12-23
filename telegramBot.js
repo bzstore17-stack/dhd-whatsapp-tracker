@@ -66,11 +66,12 @@ function computePartnerLedgerSummary(entries = [], appSettings = {}) {
     const p2Name = appSettings.partner2Name || 'مصطفى إبراهيمي';
 
     const stats = {
-        partner1: { name: p1Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0 },
-        partner2: { name: p2Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0 },
+        partner1: { name: p1Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0, workerWagesPaid: 0 },
+        partner2: { name: p2Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0, workerWagesPaid: 0 },
         totalDzdVolume: 0,
         totalUsdVolume: 0,
         totalExpensesDzd: 0,
+        totalWorkerWagesDzd: 0,
         confirmedCount: 0,
         pendingCount: 0
     };
@@ -93,6 +94,11 @@ function computePartnerLedgerSummary(entries = [], appSettings = {}) {
         } else if (e.type === 'expense') {
             who.expensesPaid += dzd;
             stats.totalExpensesDzd += dzd;
+        } else if (e.type === 'worker_wage') {
+            who.expensesPaid += dzd;
+            who.workerWagesPaid += dzd;
+            stats.totalExpensesDzd += dzd;
+            stats.totalWorkerWagesDzd += dzd;
         } else if (e.type === 'usd_purchase') {
             who.expensesPaid += dzd;
             who.usdBought += usd;
@@ -145,6 +151,7 @@ async function parsePartnerMessageWithAI({ text = '', voiceBuffer = null, voiceM
 - "transfer": تسليم أو تحويل أموال بين الشريكين ("عطيتك 10 ملايين"، "بعثتلك 50 دولار")
 - "usd_purchase": شراء دولار أو يورو للإعلانات/الشغل ("شريت 100 دولار")
 - "expense": مصاريف شغل، شراء سلعة، كرتون، تغليف، إعلانات ("شريت كرتون"، "دفعت للسبونسور")
+- "worker_wage": خلاص أو أجرة عامل أو العمال ("خلصت العمال 400 ألف"، "خلصت أمين 200 ألف"، "مديت لعلي حق اليوم")
 - "capital_in": إيداع رأس مال في الصندوق ("حطيت 7 ملايين في الصندوق")
 - "withdrawal": سحب أموال أو أرباح ("ديت 5 ملايين"، "سحبت 3 ملايين")
 - "settlement": دخول أموال مبيعات أو قبض من DHD ("دخلت 15 مليون من DHD")
@@ -152,9 +159,11 @@ async function parsePartnerMessageWithAI({ text = '', voiceBuffer = null, voiceM
 أجب بـ JSON فقط بدون أي نص إضافي:
 {
   "isFinancial": true/false,
-  "type": "transfer|usd_purchase|expense|capital_in|withdrawal|settlement|chat",
+  "type": "transfer|usd_purchase|expense|worker_wage|capital_in|withdrawal|settlement|chat",
   "amountDzd": 0,
   "amountUsd": 0,
+  "workerName": "اسم العامل أو 'العمال' إذا ذُكر في worker_wage",
+  "duration": "المدة أو اليوم مثل 'يوم كامل' إن ذُكر",
   "description": "وصف مختصر واضح للعملية",
   "transcript": "ملخص ما قيل في الفوكال أو ما ظهر في الفاتورة"
 }`;
@@ -185,10 +194,41 @@ const TYPE_LABELS = {
     transfer: '🤝 تسليم/إرسال مال بين الشركاء',
     usd_purchase: '💵 شراء دولار / تمويل إعلانات',
     expense: '💸 مصاريف ومشتريات شغل',
+    worker_wage: '👷 خلاص / أجرة العمال',
     capital_in: '🏦 إيداع رأس مال',
     withdrawal: '📤 سحب شريك',
     settlement: '📥 دخول أموال / مبيعات'
 };
+
+async function syncWorkerWageFromTelegram(entry, parsed = {}) {
+    if (!entry || entry.type !== 'worker_wage') return null;
+    const existingLogs = await db.list('worker_logs');
+    if (existingLogs.some((l) => l.sourceLedgerId === entry._id)) return null;
+
+    const workersList = await db.list('workers');
+    const rawWorkerName = String(parsed.workerName || entry.workerName || '').trim() || 'العمال';
+    const matched = workersList.find((w) =>
+        w.name && rawWorkerName && (w.name.toLowerCase().includes(rawWorkerName.toLowerCase()) || rawWorkerName.toLowerCase().includes(w.name.toLowerCase()))
+    );
+
+    const logItem = {
+        _id: db.genId('wlg'),
+        sourceLedgerId: entry._id,
+        workerId: matched ? matched._id : 'tg_worker',
+        workerName: matched ? matched.name : rawWorkerName,
+        workerPhone: matched ? matched.phone : '-',
+        date: new Date().toISOString().slice(0, 10),
+        duration: String(parsed.duration || entry.duration || 'يوم عمل / دفعة').trim(),
+        amount: Math.max(0, Number(entry.amountDzd) || 0),
+        paid: true,
+        paidBy: entry.partnerName,
+        paidByKey: entry.partnerKey,
+        note: `من تيليجرام: ${entry.description || entry.rawText || ''}`.trim(),
+        createdAt: new Date().toISOString()
+    };
+    await db.upsert('worker_logs', logItem);
+    return logItem;
+}
 
 async function handleTelegramUpdate(update, { appSettings, config, saveSettingsFn, geminiKey }) {
     const token = getTelegramToken(appSettings, config);
@@ -247,6 +287,10 @@ async function handleTelegramUpdate(update, { appSettings, config, saveSettingsF
         if (data.startsWith('delete:')) {
             const id = data.slice('delete:'.length);
             await db.remove('partner_ledger', id);
+            const wLogs = await db.list('worker_logs');
+            for (const wl of wLogs) {
+                if (wl.sourceLedgerId === id) await db.remove('worker_logs', wl._id);
+            }
             await tgCall(token, 'answerCallbackQuery', { callback_query_id: cq.id, text: '🗑️ تم حذف العملية' }).catch(() => {});
             if (chatId && msgId) {
                 await tgCall(token, 'editMessageText', {
@@ -373,6 +417,8 @@ async function handleTelegramUpdate(update, { appSettings, config, saveSettingsF
             type: TYPE_LABELS[parsed.type] ? parsed.type : 'expense',
             amountDzd: Math.max(0, Math.round(Number(parsed.amountDzd) || 0)),
             amountUsd: Math.max(0, Number(parsed.amountUsd) || 0),
+            workerName: String(parsed.workerName || '').trim(),
+            duration: String(parsed.duration || '').trim(),
             description: String(parsed.description || text || parsed.transcript || 'عملية مالية').trim(),
             rawText: text || parsed.transcript || '',
             photoFileId,
@@ -381,16 +427,20 @@ async function handleTelegramUpdate(update, { appSettings, config, saveSettingsF
             createdAt: new Date().toISOString()
         };
         await db.upsert('partner_ledger', entry);
+        if (entry.type === 'worker_wage') {
+            await syncWorkerWageFromTelegram(entry, parsed);
+        }
 
         const usdLine = entry.amountUsd > 0 ? `\n💵 *بالعملة الصعبة:* ${entry.amountUsd} $` : '';
         const proofLine = photoFileId ? '\n🖼️ *الدليل:* صورة الفاتورة/الكابتور محفوظة في الموقع ✅' : '';
+        const workerSyncLine = entry.type === 'worker_wage' ? `\n👷 *تم التسجيل تلقائياً في قسم العمال والأجور* (${entry.workerName || 'العمال'}) ✅` : '';
         const card =
 `📝 *تسجيل عملية مالية جديدة (${entry._id.slice(-5)})*
 
 👤 *المرسل:* ${entry.partnerName}
 🏷️ *النوع:* ${TYPE_LABELS[entry.type]}
 💰 *المبلغ:* *${entry.amountDzd.toLocaleString('en-US')} دج*${usdLine}
-📌 *البيان:* ${entry.description}${proofLine}
+📌 *البيان:* ${entry.description}${proofLine}${workerSyncLine}
 
 ⏳ *بانتظار موافقة الشريك الآخر (${sender.otherName}) لحسابها في الرصيد:*`;
 

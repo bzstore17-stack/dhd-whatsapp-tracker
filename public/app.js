@@ -2778,13 +2778,18 @@ function renderWorkers() {
 
   const kpis = document.getElementById('workersKpis');
   if (kpis) {
+    const st = state.dashboard?.settings || {};
+    const p1Name = st.partner1Name || 'زينو بوزكري';
+    const p2Name = st.partner2Name || 'مصطفى إبراهيمي';
     const totalDue = logs.reduce((s, l) => s + (Number(l.amount) || 0), 0);
     const totalPaid = logs.filter((l) => l.paid).reduce((s, l) => s + (Number(l.amount) || 0), 0);
     const totalRem = Math.max(0, totalDue - totalPaid);
+    const p1Paid = logs.filter((l) => l.paid && (l.paidByKey === 'partner1' || l.paidBy === p1Name)).reduce((s, l) => s + (Number(l.amount) || 0), 0);
+    const p2Paid = logs.filter((l) => l.paid && (l.paidByKey === 'partner2' || l.paidBy === p2Name)).reduce((s, l) => s + (Number(l.amount) || 0), 0);
     kpis.innerHTML = `
       <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>عدد العمال</span><span>👷</span></div><div class="kpi-value">${workers.length}</div></div>
       <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>إجمالي الأجور المسجلة</span><span>📋</span></div><div class="kpi-value">${fmtMoney(totalDue)}</div></div>
-      <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>الأجور المدفوعة</span><span>✅</span></div><div class="kpi-value text-green">${fmtMoney(totalPaid)}</div></div>
+      <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>الأجور المدفوعة للعمال</span><span>✅</span></div><div class="kpi-value text-green">${fmtMoney(totalPaid)}</div><div class="kpi-sub">${esc(p1Name)}: ${fmtMoney(p1Paid)} • ${esc(p2Name)}: ${fmtMoney(p2Paid)}</div></div>
       <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>مستحقات متبقية</span><span>⏳</span></div><div class="kpi-value text-warn">${fmtMoney(totalRem)}</div></div>
     `;
   }
@@ -2828,7 +2833,7 @@ function renderWorkers() {
         <td><b>${esc(l.workerName)}</b></td>
         <td>${esc(l.duration)}</td>
         <td><b>${fmtMoney(l.amount)}</b></td>
-        <td>${l.paid ? '<span class="badge badge-green">✅ مدفوع</span>' : '<span class="badge badge-amber">⏳ غير مدفوع</span>'}</td>
+        <td>${l.paid ? `<span class="badge badge-green">✅ مدفوع</span>${l.paidBy ? `<div class="text-muted" style="font-size:11px;margin-top:3px">👤 خلّصها: <b>${esc(l.paidBy)}</b></div>` : ''}` : '<span class="badge badge-amber">⏳ غير مدفوع</span>'}</td>
         <td>${esc(l.note || '-')}</td>
         <td><div class="actions-cell">
           <button class="btn btn-sm ${l.paid ? '' : 'btn-primary'}" onclick="toggleWorkerLogPaid('${esc(l._id)}')">${l.paid ? 'إلغاء الدفع' : '💵 دفع'}</button>
