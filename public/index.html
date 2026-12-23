@@ -18,8 +18,8 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- شاشة الدخول (تظهر إذا تم تفعيل كلمة سر لوحة التحكم) -->
-  <div id="loginScreen" class="login-screen" style="display:none">
+  <!-- شاشة الدخول والاستقبال -->
+  <div id="loginScreen" class="login-screen" style="display:grid">
     <div class="login-bg-glow glow-1"></div>
     <div class="login-bg-glow glow-2"></div>
     <div class="login-wrapper">
@@ -67,7 +67,7 @@
         <div class="login-field">
           <label for="loginPassword">🔑 رمز الدخول (PIN / كلمة السر)</label>
           <div class="pw-wrap">
-            <input id="loginPassword" type="password" class="input" placeholder="أدخل رمز الدخول..." required autocomplete="current-password">
+            <input id="loginPassword" type="password" class="input" placeholder="أدخل رمز الدخول..." autocomplete="current-password">
             <button type="button" class="pw-toggle" onclick="toggleLoginPassword()" title="إظهار / إخفاء">👁️</button>
           </div>
         </div>
@@ -116,6 +116,7 @@
         <div class="status-row"><span><i id="stDhdDot" class="dot"></i> DHD API</span><b id="stDhdTxt">...</b></div>
         <a id="qrLinkSidebar" href="/qr" class="btn btn-sm btn-warn" style="display:none;margin-top:4px;text-align:center">🔑 ربط واتساب (QR)</a>
         <button id="installPwaSidebarBtn" type="button" class="btn btn-sm btn-primary" style="display:none;margin-top:4px" onclick="installPwa()">📲 تثبيت التطبيق</button>
+        <button type="button" class="btn btn-sm" style="margin-top:6px;width:100%" onclick="lockDashboardScreen()">🔒 قفل / تبديل الحساب</button>
       </div>
     </aside>
 

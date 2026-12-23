@@ -1132,6 +1132,12 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 401, { error: 'كلمة السر غير صحيحة' });
         }
 
+        if (pathname === '/api/logout' && req.method === 'POST') {
+            return sendJson(res, 200, { ok: true }, {
+                'Set-Cookie': 'bz_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0'
+            });
+        }
+
         // 🔒 حماية كل مسارات الإدارة والبيانات إذا تم تعيين كلمة سر
         let sessionUser = { role: 'admin', name: 'الأدمن' };
         if (pathname.startsWith('/api/') || pathname === '/send-delivery-updates' || pathname === '/reply-old-messenger') {

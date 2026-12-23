@@ -2193,6 +2193,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if ((loginRes.role === 'confirm_only' || loginRes.role === 'tracking_only') && loginRes.name) {
         localStorage.setItem('bz_actor_name', loginRes.name);
       }
+      sessionStorage.setItem('bz_entered', '1');
       document.getElementById('loginScreen').style.display = 'none';
       await loadWilayas();
       await loadDashboard();
@@ -2664,6 +2665,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   updateAlertBtnUI();
+  if (sessionStorage.getItem('bz_entered') === '1') {
+    const ls = document.getElementById('loginScreen');
+    if (ls) ls.style.display = 'none';
+  }
   await loadWilayas();
   await loadDashboard();
   setInterval(() => {
@@ -2864,6 +2869,15 @@ function toggleLoginPassword() {
   const inp = document.getElementById('loginPassword');
   if (!inp) return;
   inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+async function lockDashboardScreen() {
+  sessionStorage.removeItem('bz_entered');
+  try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
+  const pw = document.getElementById('loginPassword');
+  if (pw) pw.value = '';
+  const ls = document.getElementById('loginScreen');
+  if (ls) ls.style.display = 'grid';
 }
 
 async function markReturnResellDone(returnTracking, candidateId, btn) {
