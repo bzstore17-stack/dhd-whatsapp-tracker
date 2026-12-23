@@ -334,7 +334,9 @@ function buildDraftRecoveryMessage(order, storeName = 'BZ STORE') {
         .map((i) => `• ${i.name}${i.variant ? ` (${i.variant})` : ''} × ${i.qty}`)
         .join('\n');
     return (
-`مرحباً ${honor} *${order.customerName}* 👋
+`📝 *Draft*
+
+مرحباً ${honor} *${order.customerName}* 👋
 
 راك درت معانا طلبية من متجر *${storeName}*، وحبينا نأكدو الطلبية نتاعك تاع *${productLabel}*:
 

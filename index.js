@@ -457,7 +457,7 @@ async function handleIncomingDraftOrder(draftPayload) {
     }
 
     await sendToAdmins(
-        `📝 *طلبية مسودة / غير مكتملة في Shopify!*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}* (${draftOrder.phone || 'بدون رقم بعد'})\n📍 ${draftOrder.wilaya} - ${draftOrder.commune}\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*\n${waSent ? '📨 تم إرسال رسالة استرجاع للزبون في الواتساب.' : '⏳ بانتظار المراجعة من لوحة التحكم.'}`
+        `📝 *Draft — طلبية مسودة / غير مكتملة في Shopify!*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}* (${draftOrder.phone || 'بدون رقم بعد'})\n📍 ${draftOrder.wilaya} - ${draftOrder.commune}\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*\n${waSent ? '📨 تم إرسال رسالة استرجاع للزبون في الواتساب.' : '⏳ بانتظار المراجعة من لوحة التحكم.'}`
     ).catch(() => {});
 
     return { ok: true, order: draftOrder, waSent };
@@ -1088,7 +1088,7 @@ const server = http.createServer(async (req, res) => {
                     : sendJson(res, 200, { ok: false, message: dhdRes.error || 'تم التأكيد وسيتم رفعها قريباً' });
             }
             await sendAdminAlert(
-                `✅ *تم تأكيد طلبية من الزبون (زر التأكيد)!*\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة في السيستيم* (جاهزة في قسم الطلبيات المؤكدة لإرسالها لـ DHD).`
+                `${order.isDraft ? '📝 *Draft*\n✅ *تم تأكيد طلبية وإنقاذ طلبية من الـ Draft تم تأكيدها مع الزبون!*' : '✅ *تم تأكيد طلبية من الزبون (زر التأكيد)!*'}\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة في السيستيم* (جاهزة في قسم الطلبيات المؤكدة لإرسالها لـ DHD).`
             ).catch(() => {});
             return sendJson(res, 200, { ok: true, confirmedOnly: true });
         }
@@ -2850,7 +2850,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                                 const honor = getHonorific(pendingOrder.customerName);
                                 await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك ${honor} *${pendingOrder.customerName}*! تم تأكيد طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بنجاح وراح نجهزوها لك في أقرب وقت. 💚` }, { quoted: msg });
                                 await sendToAdmins(
-                                    `✅ *تم تأكيد طلبية من الزبون!*\n\n🛒 الطلب: *${pendingOrder.shopifyOrderName || pendingOrder.reference}*\n👤 الزبون: *${pendingOrder.customerName}* (${pendingOrder.phone})\n📍 ${pendingOrder.wilaya} - ${pendingOrder.commune}\n💰 المبلغ: *${Math.round(Number(pendingOrder.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة* (لم تُرسل لـ DHD — جاهزة في لوحة التحكم متى أردت إرسالها).`
+                                    `${pendingOrder.isDraft ? '📝 *Draft*\n✅ *تم تأكيد طلبية وإنقاذ طلبية من الـ Draft تم تأكيدها مع الزبون!*' : '✅ *تم تأكيد طلبية من الزبون!*'}\n\n🛒 الطلب: *${pendingOrder.shopifyOrderName || pendingOrder.reference}*\n👤 الزبون: *${pendingOrder.customerName}* (${pendingOrder.phone})\n📍 ${pendingOrder.wilaya} - ${pendingOrder.commune}\n💰 المبلغ: *${Math.round(Number(pendingOrder.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة* (لم تُرسل لـ DHD — جاهزة في لوحة التحكم متى أردت إرسالها).`
                                 );
                             }
                             continue;
