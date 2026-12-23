@@ -1260,6 +1260,11 @@ function renderSettingsAndBlacklist() {
   if (document.getElementById('setMaxReturnAlert')) {
     document.getElementById('setMaxReturnAlert').value = st.maxReturnRateAlert ?? 30;
   }
+  if (document.getElementById('setWorkAlarmEnabled')) {
+    document.getElementById('setWorkAlarmEnabled').checked = st.workAlarmEnabled !== false;
+    document.getElementById('setAdminAlarmTime').value = st.adminWorkAlarmTime || '09:00';
+    document.getElementById('setStaffAlarmTime').value = st.staffWorkAlarmTime || '10:00';
+  }
   state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
 
   const staffBody = document.getElementById('staffUsersBody');
@@ -2398,7 +2403,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       telegramNightlyHour: document.getElementById('setTgNightlyHour')?.value.trim() || '23:00',
       monthlyProfitGoal: Number(document.getElementById('setMonthlyGoal')?.value) || 100000,
       maxCampaignCpaAlert: Number(document.getElementById('setMaxCpaAlert')?.value) || 1200,
-      maxReturnRateAlert: Number(document.getElementById('setMaxReturnAlert')?.value) || 30
+      maxReturnRateAlert: Number(document.getElementById('setMaxReturnAlert')?.value) || 30,
+      workAlarmEnabled: document.getElementById('setWorkAlarmEnabled') ? document.getElementById('setWorkAlarmEnabled').checked : true,
+      adminWorkAlarmTime: document.getElementById('setAdminAlarmTime')?.value.trim() || '09:00',
+      staffWorkAlarmTime: document.getElementById('setStaffAlarmTime')?.value.trim() || '10:00'
     };
     const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
     if (shAdm) body.shopifyAdminToken = shAdm;
@@ -2693,6 +2701,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   setInterval(() => {
     if (document.visibilityState === 'visible') loadDashboard();
   }, 20000);
+  setInterval(checkDailyWorkAlarms, 15000);
+  checkDailyWorkAlarms();
 });
 
 async function dispatchSmartAlertsNow(btn) {
@@ -3054,6 +3064,108 @@ async function deleteSocialPost(id) {
     toast('🗑️ تم الحذف');
     await loadDashboard();
   } catch (e) { toast(e.message, true); }
+}
+
+let workAlarmInterval = null;
+
+function playAlarmChime() {
+  try {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const seq = [880, 1174.66, 880, 1318.51];
+    const now = ctx.currentTime;
+    seq.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.001, now + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.32, now + i * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.28);
+    });
+  } catch (e) {}
+}
+
+function triggerWorkAlarm(title, body, timeLabel) {
+  const titleEl = document.getElementById('workAlarmTitle');
+  const bodyEl = document.getElementById('workAlarmBody');
+  const badgeEl = document.getElementById('workAlarmTimeBadge');
+  if (titleEl) titleEl.textContent = title;
+  if (bodyEl) bodyEl.textContent = body;
+  if (badgeEl) badgeEl.textContent = timeLabel;
+
+  openModal('workAlarmModal');
+  playAlarmChime();
+  if (workAlarmInterval) clearInterval(workAlarmInterval);
+  let rings = 0;
+  workAlarmInterval = setInterval(() => {
+    rings++;
+    if (rings >= 25) {
+      stopWorkAlarm();
+      return;
+    }
+    playAlarmChime();
+  }, 2200);
+
+  try { if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 300]); } catch (e) {}
+  sendLiveNotification(title, body, '/#orders', 'confirm');
+}
+
+function stopWorkAlarm() {
+  if (workAlarmInterval) {
+    clearInterval(workAlarmInterval);
+    workAlarmInterval = null;
+  }
+  closeModal('workAlarmModal');
+}
+
+function testWorkAlarmNow() {
+  const st = state.dashboard?.settings || {};
+  const role = state.dashboard?.userRole || 'admin';
+  if (role === 'admin') {
+    triggerWorkAlarm('⏰ منبه الأدمن والشريك — BZ STORE', 'تجربة المنبه! يتم تنبيه الأدمن والشريك يومياً على 09:00 صباحاً، وبدء العمل للعمال والموظفين على 10:00 صباحاً.', `${st.adminWorkAlarmTime || '09:00'} / ${st.staffWorkAlarmTime || '10:00'}`);
+  } else {
+    triggerWorkAlarm('🔔 منبه بدء العمل — BZ STORE', 'تم بدء العمل حالاً! بالتوفيق في تأكيد ومتابعة الطلبيات.', `${st.staffWorkAlarmTime || '10:00'} صباحاً`);
+  }
+}
+
+function checkDailyWorkAlarms() {
+  const st = state.dashboard?.settings;
+  if (!st || st.workAlarmEnabled === false) return;
+  const now = new Date();
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const today = now.toISOString().slice(0, 10);
+  const role = state.dashboard?.userRole || 'admin';
+  const adminTime = st.adminWorkAlarmTime || '09:00';
+  const staffTime = st.staffWorkAlarmTime || '10:00';
+
+  if (role === 'admin' && hhmm === adminTime) {
+    const k = `bz_alarm_${today}_admin_${adminTime}`;
+    if (!localStorage.getItem(k)) {
+      localStorage.setItem(k, '1');
+      triggerWorkAlarm(
+        '⏰ منبه العمل اليومي (الأدمن والشريك)',
+        `صباح الخير ${st.partner1Name || 'زينو'} و${st.partner2Name || 'مصطفى'}! حان وقت التحضير ومتابعة العمل في BZ STORE.`,
+        `${adminTime} صباحاً`
+      );
+    }
+  }
+
+  if (hhmm === staffTime) {
+    const k = `bz_alarm_${today}_staff_${staffTime}`;
+    if (!localStorage.getItem(k)) {
+      localStorage.setItem(k, '1');
+      triggerWorkAlarm(
+        '🔔 تم بدء العمل حالاً!',
+        'الساعة الآن 10:00 صباحاً — حان وقت بدء العمل لجميع العمال وموظفي تأكيد وتتبع الطلبيات في BZ STORE. بالتوفيق للجميع! 💪',
+        `${staffTime} صباحاً`
+      );
+    }
+  }
 }
 
 async function markReturnResellDone(returnTracking, candidateId, btn) {

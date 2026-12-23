@@ -768,6 +768,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         instagramBusinessId: appSettings.instagramBusinessId || '',
         autoSocialPublish: Boolean(appSettings.autoSocialPublish),
         socialPublishTime: appSettings.socialPublishTime || '18:00',
+        workAlarmEnabled: appSettings.workAlarmEnabled !== false,
+        adminWorkAlarmTime: appSettings.adminWorkAlarmTime || '09:00',
+        staffWorkAlarmTime: appSettings.staffWorkAlarmTime || '10:00',
         metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config)),
         googleSheetWebhookUrl: isStaffOnly ? '' : (appSettings.googleSheetWebhookUrl || ''),
         googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
@@ -1924,6 +1927,9 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             if (b.instagramBusinessId !== undefined) patch.instagramBusinessId = String(b.instagramBusinessId || '').trim();
             if (b.autoSocialPublish !== undefined) patch.autoSocialPublish = Boolean(b.autoSocialPublish);
             if (b.socialPublishTime !== undefined) patch.socialPublishTime = String(b.socialPublishTime || '18:00').trim() || '18:00';
+            if (b.workAlarmEnabled !== undefined) patch.workAlarmEnabled = Boolean(b.workAlarmEnabled);
+            if (b.adminWorkAlarmTime !== undefined) patch.adminWorkAlarmTime = String(b.adminWorkAlarmTime || '09:00').trim() || '09:00';
+            if (b.staffWorkAlarmTime !== undefined) patch.staffWorkAlarmTime = String(b.staffWorkAlarmTime || '10:00').trim() || '10:00';
             appSettings = await db.saveSettings(patch);
             if (patch.telegramBotToken) {
                 await telegramBot.initTelegramWebhook(patch.telegramBotToken, getPublicBaseUrl());
@@ -2784,6 +2790,18 @@ async function runDailySocialPublishCycle() {
     }
 }
 
+async function sendWorkStartWhatsAppAlarm(alarmTime = '10:00') {
+    try {
+        await sendToAdmins(`🔔 *منبه بدء العمل (${alarmTime} صباحاً)*\n\nتم بدء العمل حالاً في *${getStoreName()}*! تم تنبيه الموظفين والعمال في الموقع والواتساب. ✅`).catch(() => {});
+        const workers = await db.list('workers');
+        for (const w of workers) {
+            const waId = formatWhatsAppNumber(w.phone);
+            if (!waId) continue;
+            await sendWhatsAppMessage(waId, `🔔 *منبه العمل — ${getStoreName()} (${alarmTime} صباحاً)*\n\nصباح الخير *${w.name}* 👋\nتم بدء العمل حالاً! بالتوفيق في يومك 💪`).catch(() => {});
+        }
+    } catch (e) {}
+}
+
 async function startWhatsApp() {
     const {
         default: makeWASocket,
@@ -2965,6 +2983,18 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                         runDailySocialPublishCycle();
                     }
                     if (!isConnected) return;
+                    if (appSettings.workAlarmEnabled !== false) {
+                        const adminAlarm = appSettings.adminWorkAlarmTime || '09:00';
+                        if (currentTime === adminAlarm && lastCheckedMinute !== `walm_adm_${currentTime}`) {
+                            lastCheckedMinute = `walm_adm_${currentTime}`;
+                            sendToAdmins(`⏰ *منبه العمل اليومي (${adminAlarm} صباحاً)*\n\nصباح الخير ${appSettings.partner1Name || 'زينو'} و${appSettings.partner2Name || 'مصطفى'}! ☀️\nحان وقت بدء التحضير ومتابعة طلبيات *${getStoreName()}* ليوم جديد. بالتوفيق! 💪`).catch(() => {});
+                        }
+                        const staffAlarm = appSettings.staffWorkAlarmTime || '10:00';
+                        if (currentTime === staffAlarm && lastCheckedMinute !== `walm_stf_${currentTime}`) {
+                            lastCheckedMinute = `walm_stf_${currentTime}`;
+                            sendWorkStartWhatsAppAlarm(staffAlarm);
+                        }
+                    }
                     if ((config.scheduled_times || []).includes(currentTime) && lastCheckedMinute !== currentTime) {
                         lastCheckedMinute = currentTime;
                         console.log(`\n⏰ حان الوقت المجدول (${currentTime})! جاري إرسال التقرير اليومي...`);

@@ -1105,6 +1105,23 @@
                   <input id="setMaxReturnAlert" type="number" min="1" max="100" step="1" placeholder="30">
                 </div>
               </div>
+
+              <div class="field full" style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px">
+                <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                  <input id="setWorkAlarmEnabled" type="checkbox"> ⏰ تفعيل منبه العمل اليومي داخل التطبيق والواتساب
+                </label>
+                <div class="grid-2" style="gap:10px">
+                  <div class="form-group">
+                    <label>منبه الأدمن والشريك (صباحاً)</label>
+                    <input id="setAdminAlarmTime" type="text" value="09:00" placeholder="09:00">
+                  </div>
+                  <div class="form-group">
+                    <label>منبه بدء العمل للعمال والموظفين</label>
+                    <input id="setStaffAlarmTime" type="text" value="10:00" placeholder="10:00">
+                  </div>
+                </div>
+                <button type="button" class="btn btn-sm btn-warn" style="margin-top:8px" onclick="testWorkAlarmNow()">🔔 تجربة رنة المنبه الآن</button>
+              </div>
             </div>
 
             <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
@@ -1860,6 +1877,16 @@
         <button type="submit" class="btn btn-primary">حفظ الفاتورة</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="workAlarmModal" class="modal" style="max-width:440px;text-align:center;border:2px solid #f59e0b;box-shadow:0 0 40px rgba(245,158,11,0.45)">
+    <div style="padding:26px 20px">
+      <div style="font-size:48px;margin-bottom:8px">⏰</div>
+      <h2 id="workAlarmTitle" style="margin:0 0 8px;color:#fbbf24">منبه العمل اليومي — BZ STORE</h2>
+      <div id="workAlarmTimeBadge" style="display:inline-block;padding:4px 14px;border-radius:999px;background:rgba(245,158,11,0.2);color:#fcd34d;font-weight:800;margin-bottom:12px">10:00 صباحاً</div>
+      <p id="workAlarmBody" style="font-size:15px;line-height:1.7;margin:0 0 20px">تم بدء العمل حالاً! بالتوفيق للجميع في BZ STORE.</p>
+      <button type="button" class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;font-weight:800" onclick="stopWorkAlarm()">✅ تم — إيقاف المنبه وبدء العمل</button>
+    </div>
   </dialog>
 
   <div id="toastContainer" class="toast-container"></div>
