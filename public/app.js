@@ -799,34 +799,50 @@ function renderOrders() {
   const sentOrders = shOrders.filter((o) =>
     o.confirmationStatus === 'sent_to_dhd' || Boolean(o.dhdTracking) || (o.trackingStatus && o.trackingStatus !== 'none')
   );
-  const trackCounts = { in_transit: 0, contacted: 0, delivered: 0, refused: 0 };
+  const trackCounts = { in_delivery: 0, tentative: 0, in_transit: 0, contacted: 0, delivered: 0, refused: 0 };
   const getEffTrack = (o) => {
     if (o.trackingStatus && o.trackingStatus !== 'none') return o.trackingStatus;
+    if (o.dhdLive?.isDelivered) return 'delivered';
+    if (o.dhdLive?.isReturn) return 'refused';
+    if (o.dhdLive?.isTentative) return 'tentative';
+    if (o.dhdLive?.isInDelivery) return 'in_delivery';
     return 'in_transit';
   };
   sentOrders.forEach((o) => {
     const t = getEffTrack(o);
     if (trackCounts[t] !== undefined) trackCounts[t]++;
+    if (o.dhdLive?.isInDelivery && t !== 'in_delivery') trackCounts.in_delivery++;
+    if (o.dhdLive?.isTentative && t !== 'tentative') trackCounts.tentative++;
   });
 
   document.getElementById('postTrackCount').textContent = sentOrders.length;
   const ptSum = document.getElementById('postTrackSummary');
   if (ptSum) {
     ptSum.innerHTML = `
-      <span class="badge badge-blue">🚚 قيد التوصيل: ${trackCounts.in_transit}</span>
+      <span class="badge badge-info">🚗 توصيلات جارية: ${trackCounts.in_delivery}</span>
+      <span class="badge badge-amber">📵 لم يرد: ${trackCounts.tentative}</span>
+      <span class="badge badge-blue">🚚 في الطريق: ${trackCounts.in_transit}</span>
       <span class="badge badge-amber">📞 تم الاتصال: ${trackCounts.contacted}</span>
       <span class="badge badge-green">✅ تم التوصيل: ${trackCounts.delivered}</span>
-      <span class="badge badge-red">🚫 رفض الزبون: ${trackCounts.refused}</span>
+      <span class="badge badge-red">🚫 رفض: ${trackCounts.refused}</span>
     `;
   }
 
   const ptBadgeMap = {
+    in_delivery: ['badge-info', '🚗 التوصيلات الجارية'],
+    tentative: ['badge-amber', '📵 لم يرد على الموصل'],
     in_transit: ['badge-blue', '🚚 قيد التوصيل'],
     contacted: ['badge-amber', '📞 تم الاتصال بالزبون'],
     delivered: ['badge-green', '✅ تم التوصيل'],
     refused: ['badge-red', '🚫 رفض الزبون الطلبية']
   };
-  const ptFiltered = state.ptFilter === 'all' ? sentOrders : sentOrders.filter((o) => getEffTrack(o) === state.ptFilter);
+  const ptFiltered = state.ptFilter === 'all'
+    ? sentOrders
+    : sentOrders.filter((o) => {
+      if (state.ptFilter === 'in_delivery') return getEffTrack(o) === 'in_delivery' || Boolean(o.dhdLive?.isInDelivery);
+      if (state.ptFilter === 'tentative') return getEffTrack(o) === 'tentative' || Boolean(o.dhdLive?.isTentative);
+      return getEffTrack(o) === state.ptFilter;
+    });
   const ptBody = document.getElementById('postTrackBody');
   if (ptBody) {
     ptBody.innerHTML = ptFiltered.length === 0
@@ -837,18 +853,29 @@ function renderOrders() {
         const [pCls, pLbl] = ptBadgeMap[eff] || ptBadgeMap.in_transit;
         const itemsStr = (o.items || []).map((i) => `${esc(i.name)} ×${i.qty}`).join('، ');
         const sched = o.deliverySchedule || o.customStatusNote || '';
+        const dl = o.dhdLive || {};
+        const drvInfo = (dl.driverPhone || dl.driverName)
+          ? `<div style="margin-top:4px;font-size:11.5px;color:#38bdf8">🚗 <b>الموصل:</b> ${esc(dl.driverName || 'المندوب')} ${dl.driverPhone ? `<a href="tel:${esc(dl.driverPhone)}" dir="ltr" style="color:#4ade80;font-weight:700">${esc(dl.driverPhone)}</a>` : ''}</div>`
+          : '';
+        const offInfo = (dl.officePhone || dl.officeName)
+          ? `<div style="margin-top:2px;font-size:11.5px;color:#fbbf24">🏢 <b>المكتب:</b> ${esc(dl.officeName || 'مكتب DHD')} ${dl.officePhone ? `<a href="tel:${esc(dl.officePhone)}" dir="ltr" style="color:#fde68a;font-weight:700">${esc(dl.officePhone)}</a>` : ''}</div>`
+          : '';
+        const dhdLiveBadge = dl.labelAr
+          ? `<div style="margin-top:4px"><span class="badge badge-${esc(dl.color || 'blue')}" style="font-size:11px">DHD: ${esc(dl.labelAr)}</span></div>`
+          : '';
         return `<tr>
           <td><b>${esc(o.shopifyOrderName || o.reference)}</b><div><code>${esc(o.dhdTracking || '-')}</code></div></td>
-          <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div></td>
-          <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)}</div></td>
+          <td><b>${esc(o.customerName)}</b><div dir="ltr" style="font-size:12px;text-align:right"><a href="tel:${esc(o.phone)}" style="color:#4ade80;font-weight:700">${esc(o.phone)}</a></div></td>
+          <td><b>${esc(o.wilaya)}</b> <span class="text-muted" style="font-size:12px">(${esc(o.commune)})</span>${drvInfo}${offInfo}</td>
           <td>${itemsStr}<div><b>${fmtMoney(o.totalAmount)}</b></div></td>
           <td>${sched ? `<span class="badge badge-purple">${esc(sched)}</span>` : '<span class="text-muted">—</span>'}</td>
-          <td><span class="badge ${pCls}">${pLbl}</span>${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ ${esc(o.confirmedBy)}</span></div>` : ''}</td>
+          <td><span class="badge ${pCls}">${pLbl}</span>${dhdLiveBadge}${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ ${esc(o.confirmedBy)}</span></div>` : ''}</td>
           <td>
             <div class="actions-cell">
               <button class="btn btn-sm ${eff === 'contacted' ? 'btn-warn' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'contacted' })">📞 تم الاتصال</button>
               <button class="btn btn-sm ${eff === 'delivered' ? 'btn-primary' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'delivered' })">✅ تم التوصيل</button>
               <button class="btn btn-sm ${eff === 'refused' ? 'btn-danger' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'refused' })">🚫 رفض الزبون</button>
+              <button class="btn btn-sm" onclick="openWaChatModal('${oid}')" title="واتساب الزبون">💬</button>
               <button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="سجل الطلبية">📜 السجل</button>
             </div>
           </td>
@@ -868,7 +895,7 @@ function renderOrders() {
     else if (state.dhdFilter === 'returned' && !o.norm.isReturn && !o.norm.isCancelled) return false;
     else if (!['all', 'delivered', 'returned'].includes(state.dhdFilter) && k !== state.dhdFilter) return false;
     if (!q) return true;
-    return [o.norm.tracking, o.norm.name, o.norm.phone, o.norm.wilayaName, o.norm.address, o.norm.rawStatus]
+    return [o.norm.tracking, o.norm.name, o.norm.phone, o.norm.wilayaName, o.norm.address, o.norm.rawStatus, o.driverName, o.driverPhone, o.officePhone]
       .some((f) => String(f || '').toLowerCase().includes(q));
   });
 
@@ -876,11 +903,17 @@ function renderOrders() {
     ? '<tr><td colspan="7" class="empty">لا توجد طلبيات مطابقة للبحث.</td></tr>'
     : dhdFiltered.map((o) => {
       const n = o.norm;
+      const drvLine = (o.driverPhone || o.driverName)
+        ? `<div style="margin-top:3px;font-size:11.5px;color:#38bdf8">🚗 <b>الموصل:</b> ${esc(o.driverName || 'المندوب')} ${o.driverPhone ? `<a href="tel:${esc(o.driverPhone)}" dir="ltr" style="color:#4ade80;font-weight:700">${esc(o.driverPhone)}</a>` : ''}</div>`
+        : '';
+      const offLine = (o.officePhone || o.officeName)
+        ? `<div style="margin-top:2px;font-size:11.5px;color:#fbbf24">🏢 <b>المكتب:</b> ${esc(o.officeName || 'مكتب DHD')} ${o.officePhone ? `<a href="tel:${esc(o.officePhone)}" dir="ltr" style="color:#fde68a;font-weight:700">${esc(o.officePhone)}</a>` : ''}</div>`
+        : '';
       return `<tr>
         <td><b>${esc(n.tracking)}</b></td>
         <td>${esc(n.name)}</td>
-        <td dir="ltr" style="text-align:right">${esc(n.phone)}</td>
-        <td>${esc(n.wilayaName)}<div class="text-muted" style="font-size:12px">${esc(n.address)}</div></td>
+        <td dir="ltr" style="text-align:right"><a href="tel:${esc(n.phone)}" style="color:#4ade80;font-weight:700">${esc(n.phone)}</a></td>
+        <td><b>${esc(n.wilayaName)}</b><div class="text-muted" style="font-size:12px">${esc(n.address)}</div>${drvLine}${offLine}</td>
         <td><b>${fmtMoney(n.amount)}</b></td>
         <td><span class="badge badge-${esc(n.color)}">${esc(n.labelAr)}</span></td>
         <td class="text-muted" style="font-size:12px">${esc(n.reason || n.rawStatus || '-')}</td>

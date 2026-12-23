@@ -312,7 +312,9 @@
           </div>
           <div id="postTrackFilterChips" class="chip-group">
             <button class="chip active" data-pt-filter="all">الكل</button>
-            <button class="chip" data-pt-filter="in_transit">🚚 قيد التوصيل</button>
+            <button class="chip" data-pt-filter="in_delivery">🚗 التوصيلات الجارية (DHD)</button>
+            <button class="chip" data-pt-filter="tentative">📵 لم يرد على الموصل</button>
+            <button class="chip" data-pt-filter="in_transit">🚚 في الطريق / قيد التوصيل</button>
             <button class="chip" data-pt-filter="contacted">📞 تم الاتصال بالزبون</button>
             <button class="chip" data-pt-filter="delivered">✅ تم التوصيل</button>
             <button class="chip" data-pt-filter="refused">🚫 رفض الزبون الطلبية</button>
@@ -323,10 +325,10 @@
                 <tr>
                   <th>الطلب والتتبع</th>
                   <th>الزبون والهاتف</th>
-                  <th>الولاية / البلدية</th>
+                  <th>الولاية / الموصل ومكتب التوصيل</th>
                   <th>المنتج والمبلغ</th>
                   <th>الجدولة / الحالة الحرة</th>
-                  <th>مرحلة التتبع</th>
+                  <th>حالة DHD والتتبع</th>
                   <th>تحديث التتبع والسجل</th>
                 </tr>
               </thead>
@@ -357,7 +359,7 @@
                   <th>التتبع</th>
                   <th>الزبون</th>
                   <th>الهاتف</th>
-                  <th>الولاية / العنوان</th>
+                  <th>الولاية / الموصل ومكتب التوصيل</th>
                   <th>المبلغ</th>
                   <th>الحالة</th>
                   <th>ملاحظة / سبب</th>

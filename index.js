@@ -780,10 +780,48 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         lowStockThreshold: Number(appSettings.lowStockThreshold ?? 5)
     });
 
-    const dhdOrders = cachedOrders.map((o) => ({
-        ...o,
-        norm: dhd.normalizeDhdStatus(o)
-    }));
+    const dhdOrders = cachedOrders.map((o) => {
+        const norm = dhd.normalizeDhdStatus(o);
+        const desk = o.desk_details || {};
+        return {
+            ...o,
+            norm,
+            driverName: o.driver_name || '',
+            driverPhone: o.driver_phone || '',
+            officeName: desk.hub_name || desk.name || (norm.wilayaName ? `مكتب DHD - ${norm.wilayaName}` : ''),
+            officePhone: desk.hub_location_phone || ''
+        };
+    });
+
+    const dhdByTrack = new Map();
+    for (const d of dhdOrders) {
+        if (d.norm?.tracking) dhdByTrack.set(String(d.norm.tracking).trim(), d);
+        if (d.reference) dhdByTrack.set(String(d.reference).trim(), d);
+    }
+    const enrichedShopifyOrders = shopifyOrders.map((so) => {
+        const tr = String(so.dhdTracking || '').trim();
+        const ref = String(so.reference || so.shopifyOrderName || '').trim();
+        const dMatch = (tr && dhdByTrack.get(tr)) || (ref && dhdByTrack.get(ref)) || null;
+        if (!dMatch) return so;
+        return {
+            ...so,
+            dhdLive: {
+                key: dMatch.norm.key,
+                labelAr: dMatch.norm.labelAr,
+                rawStatus: dMatch.norm.rawStatus,
+                color: dMatch.norm.color,
+                isInDelivery: dMatch.norm.isInDelivery,
+                isTentative: dMatch.norm.isTentative,
+                isDelivered: dMatch.norm.isDelivered,
+                isReturn: dMatch.norm.isReturn,
+                driverName: dMatch.driverName || '',
+                driverPhone: dMatch.driverPhone || '',
+                officeName: dMatch.officeName || '',
+                officePhone: dMatch.officePhone || '',
+                updatedAt: dMatch.norm.updatedAt || ''
+            }
+        };
+    });
 
     const dbSt = db.getStatus();
     const safeSettings = {
@@ -869,7 +907,7 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
             orders: summary.orders,
             shopify: summary.shopify
         } : summary,
-        shopifyOrders,
+        shopifyOrders: enrichedShopifyOrders,
         dhdOrders,
         returnResellMatches,
         inventory: isStaffOnly ? [] : inventory,
@@ -3752,25 +3790,53 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
             await db.markSentOrder(trackingCode, 'ARRIVED_WILAYA');
         }
 
-        // 8) 🚗 خروج الطلبية للتوصيل المنزلي مع الموزع (en_livraison) -> واتساب + SMS (اسم ورقم الموزع)
-        if (!n.isStopDesk && n.isInDelivery && !db.hasSentOrder(trackingCode, 'HOME')) {
+        // 8) 🚗 التوصيلات الجارية (en_livraison) -> واتساب + SMS للزبون برقم الموصل + رسالة واتساب للموصل
+        if (n.isInDelivery && !db.hasSentOrder(trackingCode, 'HOME')) {
             const customerMsg =
 `مرحباً ${honor} ${customerName} 👋
 
-🚗 طلبيتك رقم *${trackingCode}* هي الآن *قيد التوصيل إلى منزلك* مع موزع شركة DHD Express!
+🚗 طلبيتك رقم *${trackingCode}* وصلت وهي الآن في *التوصيلات الجارية* مع موزع شركة DHD Express!
 
-${driverPhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city}
+${driverPhoneLine}${officePhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city}
 💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
 يرجى التواصل مع الموزع وإبقاء الهاتف قريباً منك لاستلام الطلبية.
 شكراً لك ${honor} لثقتك بنا 💚`;
-            const driverSmsPart = driverPhone ? ` الموزع: ${driverName || 'المندوب'} (${driverPhone}).` : '';
-            const homeSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} قيد التوصيل للبيت اليوم بـ ${n.wilayaName} (${price} دج).${driverSmsPart} شكراً لك ${honor}.`;
-            const homeVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. طلبيتك اليوم راهي خارجة للتوصيل إلى منزلك في ولاية ${n.wilayaName}. رانا بعثنالك رقم الموزع في الميساج، يرجى الرد على هاتفك لاستلام الطلبية وشكراً لك ${honor}.`;
+            const driverSmsPart = driverPhone ? ` هاتف الموزع: ${driverPhone}${driverName ? ` (${driverName})` : ''}.` : '';
+            const officeSmsPart = officePhone && officePhone !== driverPhone ? ` مكتب التوصيل: ${officePhone}.` : '';
+            const homeSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، طلبيتك ${trackingCode} وصلت وهي في التوصيلات الجارية اليوم بـ ${n.wilayaName} (${price} دج).${driverSmsPart}${officeSmsPart}`;
+            const homeVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. نبشرك بلي طلبيتك وصلت وهي الآن في التوصيلات الجارية في ولاية ${n.wilayaName}. رانا بعثنالك رقم الموزع في الميساج، عيشك ارفد التليفون باش تستلمها وشكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, customerMsg, homeSms, homeVoice);
             if (sent.waOk || sent.smsOk) countSent++;
-            console.log(`🚗 ✅ تم إرسال [توصيل منزلي واتساب+SMS]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
+            console.log(`🚗 ✅ تم إرسال [التوصيلات الجارية واتساب+SMS]: ${customerName} (${customerPhone}) - موزع: ${driverPhone || 'بدون'}`);
             await db.markSentOrder(trackingCode, 'HOME');
+        }
+
+        // 📲 رسالة للموزع (الموصل) في الواتساب عند خروج الطلبية في التوصيلات الجارية
+        if (n.isInDelivery && driverPhone && isConnected && !db.hasSentOrder(trackingCode, 'DRIVER_NOTIFIED')) {
+            const drvWaId = formatWhatsAppNumber(driverPhone);
+            if (drvWaId) {
+                const drvMsg =
+`السلام عليكم أخي الموزع${driverName ? ` *${driverName}*` : ''} 👋
+معك متجر *${getStoreName()}* بخصوص طرد التوصيلات الجارية:
+
+📦 رقم التتبع: *${trackingCode}*
+🛍️ المنتج: *${productLabel}*
+👤 الزبون: *${customerName}*
+📞 هاتف الزبون: *${customerPhone}*
+📍 العنوان: *${n.wilayaName} — ${city}*
+💰 المبلغ: *${price.toLocaleString()} دج*
+
+بارك الله فيك، إذا ما ردش الزبون علمنا ولا عاودلو باش يرفد عليك. شكراً! 🙏`;
+                try {
+                    await sendWhatsAppMessage(drvWaId, drvMsg);
+                    await db.markSentOrder(trackingCode, 'DRIVER_NOTIFIED');
+                    countSent++;
+                    console.log(`📲 ✅ تم إرسال [إشعار للموزع في الواتساب]: ${driverPhone} - ${trackingCode}`);
+                } catch (drvErr) {
+                    console.error(`⚠️ تعذر إرسال رسالة للموزع (${driverPhone}):`, drvErr.message);
+                }
+            }
         }
 
         // 9) ⏳ تنبيه الطلبيات المعلّقة أكثر من 48 ساعة -> لكل الأدمن
