@@ -512,28 +512,31 @@ function normalizeDhdStatus(order) {
     };
 }
 
-async function fetchDhdBordereauPdf(tracking, config) {
+// 🏷️ جلب ملف البوردورو الرسمي (PDF) مباشرة من DHD Express (Ecotrack)
+async function fetchDhdLabelPdf(tracking, config) {
     const token = getApiToken(config);
+    if (!token) return { ok: false, error: 'مفتاح DHD API غير مضبوط' };
     const tr = String(tracking || '').trim();
-    if (!token || !tr) return { ok: false, error: 'ناقص التوكن أو رقم التتبع' };
+    if (!tr) return { ok: false, error: 'رقم التتبع مطلوب' };
     const base = getBaseUrl(config?.dhd_api_url);
     const headers = { Authorization: `Bearer ${token}`, Accept: 'application/pdf, */*' };
-    const candidates = [
+    const urls = [
         `${base}/get/order/label?tracking=${encodeURIComponent(tr)}`,
-        `${base}/get/order/label?tracking=${encodeURIComponent(tr)}&api_token=${encodeURIComponent(token)}`,
         `${base}/get/orders/label?tracking=${encodeURIComponent(tr)}`
     ];
-    for (const url of candidates) {
+    for (const url of urls) {
         try {
-            const res = await axios.get(url, { headers, responseType: 'arraybuffer', timeout: 20000, validateStatus: () => true });
+            const res = await axios.get(url, { headers, responseType: 'arraybuffer', timeout: 20000 });
             const buf = Buffer.from(res.data || []);
-            const ct = String(res.headers?.['content-type'] || '').toLowerCase();
-            if (res.status === 200 && (ct.includes('pdf') || buf.slice(0, 4).toString('utf8') === '%PDF')) {
+            const isPdf = buf.slice(0, 4).toString('ascii') === '%PDF';
+            if (isPdf) {
                 return { ok: true, buffer: buf, contentType: 'application/pdf' };
             }
-        } catch (e) {}
+        } catch (e) {
+            // نجرب الرابط البديل
+        }
     }
-    return { ok: false, error: 'تعذر جلب ملف PDF الرسمي من DHD حالياً' };
+    return { ok: false, error: 'لم يتوفر PDF مباشر من DHD — سيتم استخدام البوردورو المطابق في السيستيم' };
 }
 
 module.exports = {
@@ -551,9 +554,9 @@ module.exports = {
     resolveWilayaAndCommune,
     cleanLocalPhone,
     fetchAllDhdOrders,
+    fetchDhdLabelPdf,
     createDhdOrder,
     calculateOrderWeight,
     normalizeDhdStatus,
-    fetchDhdBordereauPdf,
     getLastMetaLoadAt: () => lastMetaLoadAt
 };
