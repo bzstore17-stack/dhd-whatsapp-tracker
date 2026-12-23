@@ -512,6 +512,30 @@ function normalizeDhdStatus(order) {
     };
 }
 
+async function fetchDhdBordereauPdf(tracking, config) {
+    const token = getApiToken(config);
+    const tr = String(tracking || '').trim();
+    if (!token || !tr) return { ok: false, error: 'ناقص التوكن أو رقم التتبع' };
+    const base = getBaseUrl(config?.dhd_api_url);
+    const headers = { Authorization: `Bearer ${token}`, Accept: 'application/pdf, */*' };
+    const candidates = [
+        `${base}/get/order/label?tracking=${encodeURIComponent(tr)}`,
+        `${base}/get/order/label?tracking=${encodeURIComponent(tr)}&api_token=${encodeURIComponent(token)}`,
+        `${base}/get/orders/label?tracking=${encodeURIComponent(tr)}`
+    ];
+    for (const url of candidates) {
+        try {
+            const res = await axios.get(url, { headers, responseType: 'arraybuffer', timeout: 20000, validateStatus: () => true });
+            const buf = Buffer.from(res.data || []);
+            const ct = String(res.headers?.['content-type'] || '').toLowerCase();
+            if (res.status === 200 && (ct.includes('pdf') || buf.slice(0, 4).toString('utf8') === '%PDF')) {
+                return { ok: true, buffer: buf, contentType: 'application/pdf' };
+            }
+        } catch (e) {}
+    }
+    return { ok: false, error: 'تعذر جلب ملف PDF الرسمي من DHD حالياً' };
+}
+
 module.exports = {
     WILAYA_ALIASES,
     stripText,
@@ -530,5 +554,6 @@ module.exports = {
     createDhdOrder,
     calculateOrderWeight,
     normalizeDhdStatus,
+    fetchDhdBordereauPdf,
     getLastMetaLoadAt: () => lastMetaLoadAt
 };

@@ -750,6 +750,11 @@ function renderOrders() {
         if (o.confirmationStatus === 'confirmed') {
           acts.push(`<button class="btn btn-sm btn-primary" onclick="shopifyAction('${oid}','send-dhd')">🚚 إرسال لـ DHD</button>`);
         }
+        if (o.dhdTracking) {
+          acts.push(`<a class="btn btn-sm btn-info" href="/api/dhd/bordereau?tracking=${encodeURIComponent(o.dhdTracking)}" target="_blank" title="بوردورو DHD الرسمي">📄 بوردورو</a>`);
+        } else {
+          acts.push(`<a class="btn btn-sm" href="/api/print/orders?ids=${oid}" target="_blank" title="طباعة البوردورو">🖨️</a>`);
+        }
         acts.push(`<button class="btn btn-sm btn-info" onclick="openWaChatModal('${oid}')" title="محادثة واتساب">💬 محادثة</button>`);
         acts.push(`<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل">✏️</button>`);
         acts.push(`<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`);

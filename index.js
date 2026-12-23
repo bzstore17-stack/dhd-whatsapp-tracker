@@ -2176,7 +2176,33 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true, sentCount, message: sentCount > 0 ? `🔔 تم إرسال ${sentCount} تنبيه ذكي للواتساب وتيليجرام` : '✅ لا توجد تنبيهات ذكية حرجة حالياً' });
         }
 
-        // 🖨️ صفحة طباعة البوليصات وكشف التسليم اليومي (Manifest)
+        // 📄 بوردورو DHD الرسمي (نسخة PDF مطابقة تماماً من DHD Express)
+        if (pathname === '/api/dhd/bordereau' && req.method === 'GET') {
+            let tracking = String(urlObj.searchParams.get('tracking') || '').trim();
+            const idParam = String(urlObj.searchParams.get('id') || '').trim();
+            let orderObj = null;
+            if (idParam) {
+                orderObj = await db.get('shopify_orders', idParam);
+                if (!tracking && orderObj?.dhdTracking) tracking = String(orderObj.dhdTracking).trim();
+            }
+            if (tracking) {
+                const pdfRes = await dhd.fetchDhdBordereauPdf(tracking, config);
+                if (pdfRes.ok && pdfRes.buffer) {
+                    res.writeHead(200, {
+                        'Content-Type': 'application/pdf',
+                        'Content-Disposition': `inline; filename="bordereau-${tracking}.pdf"`,
+                        'Content-Length': pdfRes.buffer.length
+                    });
+                    return res.end(pdfRes.buffer);
+                }
+            }
+            // إذا لم يتوفر PDF من DHD مباشرة (أو لم تُرفع بعد)، نعرض نسخة البوردورو المطابقة لتصميم DHD
+            const targetUrl = orderObj ? `/api/print/orders?ids=${encodeURIComponent(orderObj._id)}` : '/api/print/orders';
+            res.writeHead(302, { Location: targetUrl });
+            return res.end();
+        }
+
+        // 🖨️ صفحة طباعة البوردورو (مطابق لتصميم DHD Express / Ecotrack)
         if (pathname === '/api/print/orders' && req.method === 'GET') {
             const idsParam = urlObj.searchParams.get('ids') || '';
             const filterIds = idsParam ? idsParam.split(',').filter(Boolean) : [];
@@ -2185,16 +2211,63 @@ const server = http.createServer(async (req, res) => {
                 ? all.filter((o) => filterIds.includes(String(o._id)))
                 : all.filter((o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd').slice(0, 30);
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            const cardsHtml = list.map((o) => `
-              <div class="slip">
-                <div class="head"><strong>${getStoreName()}</strong><span>${o.shopifyOrderName || o.reference}</span></div>
-                <div><b>الزبون:</b> ${o.customerName} — <span dir="ltr">${o.phone}</span></div>
-                <div><b>الولاية:</b> ${o.wilaya} | <b>البلدية:</b> ${o.commune} (${o.stopDesk ? 'مكتب Stop Desk' : 'توصيل للمنزل'})</div>
-                <div><b>المنتجات:</b> ${(o.items || []).map((i) => `${i.name} ×${i.qty}`).join('، ')}</div>
-                <div class="foot"><span><b>المبلغ:</b> ${Math.round(Number(o.totalAmount) || 0).toLocaleString()} دج</span><span><b>تتبع DHD:</b> ${o.dhdTracking || 'غير مرسل'}</span></div>
-              </div>
-            `).join('');
-            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>طباعة البوليصات — ${getStoreName()}</title><style>body{font-family:system-ui,Tahoma,sans-serif;padding:16px;color:#111} .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px} .slip{border:1.5px dashed #334155;border-radius:8px;padding:12px;margin-bottom:10px;page-break-inside:avoid;line-height:1.7} .head,.foot{display:flex;justify-content:space-between;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:6px} .foot{border-bottom:none;border-top:1px solid #cbd5e1;padding-top:4px;margin-top:6px;margin-bottom:0} @media print{.no-print{display:none}}</style></head><body><div class="top"><h2>📦 كشف وبوليصات التوصيل — ${getStoreName()} (${list.length})</h2><button class="no-print" onclick="window.print()" style="padding:8px 16px;font-size:15px;cursor:pointer">🖨️ طباعة / PDF</button></div>${cardsHtml || '<p>لا توجد طلبيات محددة أو مؤكدة للطباعة.</p>'}</body></html>`);
+            const cardsHtml = list.map((o) => {
+                const tr = o.dhdTracking || o.shopifyOrderName || o.reference || '-';
+                const weight = dhd.calculateOrderWeight ? dhd.calculateOrderWeight(o) : 1;
+                const wId = o.wilayaId || '';
+                const itemsTxt = (o.items || []).map((i) => `${i.name} (×${i.qty})`).join(' + ');
+                const amount = Math.round(Number(o.totalAmount) || 0).toLocaleString();
+                const dt = new Date(o.dhdSentAt || o.createdAt || Date.now()).toLocaleDateString('fr-DZ');
+                const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=92x92&data=${encodeURIComponent(tr)}`;
+                return `
+              <div class="bordereau">
+                <div class="b-top">
+                  <div class="b-brand">
+                    <div class="b-logo">DHD EXPRESS</div>
+                    <div class="b-sub">Bordereau d'expédition • ${getStoreName()}</div>
+                  </div>
+                  <div class="b-meta">
+                    <div><b>Réf:</b> ${o.shopifyOrderName || o.reference || '-'}</div>
+                    <div><b>Date:</b> ${dt}</div>
+                  </div>
+                  ${o.dhdTracking ? `<a class="no-print b-pdf-btn" href="/api/dhd/bordereau?tracking=${encodeURIComponent(o.dhdTracking)}" target="_blank">📄 PDF الرسمي من DHD</a>` : ''}
+                </div>
+                <div class="b-track-row">
+                  <div class="b-barcode-box">
+                    <div class="b-bars"></div>
+                    <div class="b-track-code">${tr}</div>
+                  </div>
+                  <img class="b-qr" src="${qrUrl}" alt="QR" width="76" height="76">
+                  <div class="b-wilaya-box">
+                    <div class="b-wcode">${wId || '--'}</div>
+                    <div class="b-wname">${o.wilaya || ''}</div>
+                    <div class="b-mode">${o.stopDesk ? 'STOP DESK (مكتب)' : 'À DOMICILE (للمنزل)'}</div>
+                  </div>
+                </div>
+                <div class="b-grid">
+                  <div class="b-cell">
+                    <div class="b-lbl">DESTINATAIRE / الزبون</div>
+                    <div><b>${o.customerName || '-'}</b></div>
+                    <div dir="ltr" style="font-size:15px;font-weight:700">${o.phone || '-'}</div>
+                    <div>${o.commune || ''} — ${o.adresse || o.wilaya || ''}</div>
+                  </div>
+                  <div class="b-cell">
+                    <div class="b-lbl">COLIS &amp; CONTENU / الطرد</div>
+                    <div><b>المنتج:</b> ${itemsTxt || '-'}</div>
+                    <div><b>الوزن (Poids):</b> ${weight} kg</div>
+                    ${o.note || o.deliverySchedule ? `<div><b>ملاحظة:</b> ${o.deliverySchedule || o.note}</div>` : ''}
+                  </div>
+                </div>
+                <div class="b-bottom">
+                  <div class="b-cod">
+                    <span>MONTANT À ENCAISSER (COD)</span>
+                    <strong>${amount} DA</strong>
+                  </div>
+                  <div class="b-sign">Signature / Cachet Expéditeur<br><small>${getStoreName()}</small></div>
+                </div>
+              </div>`;
+            }).join('');
+            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>بوردورو DHD — ${getStoreName()}</title><style>body{font-family:Arial,Tahoma,sans-serif;padding:14px;color:#111;background:#f8fafc} .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px} .bordereau{background:#fff;border:2px solid #0f172a;border-radius:6px;padding:12px;margin-bottom:14px;page-break-inside:avoid;max-width:760px;margin-left:auto;margin-right:auto} .b-top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:8px;gap:8px;flex-wrap:wrap} .b-logo{font-size:20px;font-weight:900;letter-spacing:1px;color:#0f172a} .b-sub{font-size:11px;color:#475569} .b-meta{font-size:12px;text-align:left} .b-pdf-btn{background:#0284c7;color:#fff;padding:5px 10px;border-radius:5px;text-decoration:none;font-size:12px;font-weight:700} .b-track-row{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1.5px dashed #64748b;padding-bottom:8px;margin-bottom:8px} .b-barcode-box{flex:1;text-align:center} .b-bars{height:34px;background:repeating-linear-gradient(90deg,#000 0 2px,#fff 2px 4px,#000 4px 7px,#fff 7px 9px,#000 9px 10px,#fff 10px 13px);margin-bottom:4px} .b-track-code{font-family:monospace;font-size:16px;font-weight:900;letter-spacing:1.5px} .b-wilaya-box{border:2px solid #0f172a;padding:6px 10px;text-align:center;min-width:140px;border-radius:4px} .b-wcode{font-size:22px;font-weight:900;line-height:1} .b-wname{font-size:13px;font-weight:700} .b-mode{font-size:11px;font-weight:700;background:#0f172a;color:#fff;padding:2px 6px;margin-top:4px;border-radius:3px} .b-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px} .b-cell{border:1px solid #cbd5e1;padding:8px;border-radius:4px;font-size:13px;line-height:1.55} .b-lbl{font-size:10px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;margin-bottom:4px;padding-bottom:2px} .b-bottom{display:flex;justify-content:space-between;align-items:stretch;gap:10px} .b-cod{flex:1;background:#0f172a;color:#fff;padding:8px 12px;border-radius:4px;display:flex;justify-content:space-between;align-items:center} .b-cod span{font-size:11px} .b-cod strong{font-size:20px} .b-sign{border:1px dashed #64748b;padding:6px 12px;border-radius:4px;font-size:11px;text-align:center;min-width:170px} @media print{.no-print{display:none} body{background:#fff;padding:0}}</style></head><body><div class="top no-print"><h2>📄 بوردورو DHD Express — ${getStoreName()} (${list.length})</h2><button onclick="window.print()" style="padding:8px 16px;font-size:15px;cursor:pointer">🖨️ طباعة الكل / PDF</button></div>${cardsHtml || '<p>لا توجد طلبيات محددة أو مؤكدة للطباعة.</p>'}</body></html>`);
         }
 
         // 🖨️ التقرير المالي الشهري للطباعة (PDF)
