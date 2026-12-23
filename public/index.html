@@ -117,6 +117,7 @@
         <div class="status-row"><span><i id="stDhdDot" class="dot"></i> DHD API</span><b id="stDhdTxt">...</b></div>
         <a id="qrLinkSidebar" href="/qr" class="btn btn-sm btn-warn" style="display:none;margin-top:4px;text-align:center">🔑 ربط واتساب (QR)</a>
         <button id="installPwaSidebarBtn" type="button" class="btn btn-sm btn-primary" style="display:none;margin-top:4px" onclick="installPwa()">📲 تثبيت التطبيق</button>
+        <button type="button" class="btn btn-sm btn-warn" style="margin-top:4px;width:100%" onclick="testWorkAlarmNow()">⏰ منبه العمل (09:00 / 10:00)</button>
         <button type="button" class="btn btn-sm" style="margin-top:6px;width:100%" onclick="lockDashboardScreen()">🔒 قفل / تبديل الحساب</button>
       </div>
     </aside>
@@ -143,6 +144,7 @@
           <div class="topbar-actions">
             <button id="installPwaBtn" type="button" class="btn btn-primary" style="display:none" onclick="installPwa()">📲 تثبيت كتطبيق</button>
             <button id="alertControlBtn" type="button" class="btn" onclick="toggleAlertsAndTest()">🔔 التنبيهات: مفعلة</button>
+            <button type="button" class="btn btn-warn" onclick="testWorkAlarmNow()">⏰ منبه العمل (09:00 / 10:00)</button>
             <button class="btn btn-info" onclick="openNewOrderModal()">+ طلبية يدوية / تجريبية</button>
             <button class="btn" onclick="syncDhdNow(this)">🔄 تحديث DHD</button>
             <a class="btn btn-primary" href="/api/export.csv">📥 تصدير Excel</a>
@@ -196,6 +198,7 @@
             <p>شوبيفاي ← تأكيد واتساب (1 للتأكيد / 2 للإلغاء) ← إرسال تلقائي لـ DHD ← تتبع كامل</p>
           </div>
           <div class="topbar-actions">
+            <button class="btn btn-warn" type="button" onclick="testWorkAlarmNow()">⏰ منبه العمل (10:00)</button>
             <button class="btn btn-primary" onclick="openNewOrderModal()">+ طلبية جديدة / تجربة</button>
             <button class="btn btn-info" onclick="syncShopifyOrdersNow(this)">🔄 سحب طلبيات Shopify</button>
             <button class="btn btn-warn" onclick="syncShopifyDraftsNow(this)">📝 فحص Draft Orders</button>
