@@ -1223,6 +1223,10 @@ function renderSettingsAndBlacklist() {
   });
   document.getElementById('setMetaAccountId').value = st.metaAdAccountId || '';
   document.getElementById('setMetaRate').value = st.metaCurrencyRate ?? 245;
+  if (document.getElementById('setMetaAutoReply')) {
+    document.getElementById('setMetaAutoReply').checked = st.metaAutoReply !== false;
+    document.getElementById('setMetaAutoCommentReply').checked = st.metaAutoCommentReply !== false;
+  }
   if (document.getElementById('setGoogleSheetUrl')) {
     document.getElementById('setGoogleSheetUrl').value = st.googleSheetWebhookUrl || '';
     document.getElementById('setGoogleSheetAutoSync').checked = Boolean(st.googleSheetAutoSync);
@@ -2399,6 +2403,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (pin) body.dashboardPin = pin;
     const metaTok = document.getElementById('setMetaAdsToken').value.trim();
     if (metaTok) body.metaAdsToken = metaTok;
+    const metaPageTok = document.getElementById('setMetaPageToken')?.value.trim();
+    if (metaPageTok) body.metaPageToken = metaPageTok;
+    body.metaAutoReply = Boolean(document.getElementById('setMetaAutoReply')?.checked ?? true);
+    body.metaAutoCommentReply = Boolean(document.getElementById('setMetaAutoCommentReply')?.checked ?? true);
     body.metaAdAccountId = document.getElementById('setMetaAccountId').value.trim();
     body.metaCurrencyRate = Number(document.getElementById('setMetaRate').value) || 245;
     try {

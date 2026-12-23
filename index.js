@@ -760,6 +760,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         partner2Share: appSettings.partner2Share ?? 50,
         metaAdAccountId: appSettings.metaAdAccountId || '',
         metaCurrencyRate: appSettings.metaCurrencyRate ?? 245,
+        metaAutoReply: appSettings.metaAutoReply !== false,
+        metaAutoCommentReply: appSettings.metaAutoCommentReply !== false,
         metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config)),
         googleSheetWebhookUrl: isStaffOnly ? '' : (appSettings.googleSheetWebhookUrl || ''),
         googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
@@ -804,7 +806,7 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
             wilayasLoaded: dhd.getWilayas().length,
             geminiConfigured: Boolean(process.env.GEMINI_API_KEY || config.gemini_api_key),
             smsConfigured: Boolean(process.env.TRACCAR_SMS_TOKEN || config.traccar_sms_token),
-            metaConfigured: Boolean(process.env.META_PAGE_TOKEN || config.meta_page_token),
+            metaConfigured: Boolean(process.env.META_PAGE_TOKEN || appSettings.metaPageToken || config.meta_page_token),
             shopifySecretConfigured: Boolean(process.env.SHOPIFY_WEBHOOK_SECRET),
             authEnabled: Boolean(getDashboardPassword())
         },
@@ -924,7 +926,67 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        // 🔗 Webhook لماسنجر وإنستغرام (Meta)
+async function generateMetaCustomerReply(userText, isComment = false) {
+    const cleanText = String(userText || '').trim();
+    const lower = cleanText.toLowerCase();
+    const storeName = getStoreName();
+    const storeUrl = getStoreUrl();
+    const orderIntentRe = /كيف\s*(نقوم|ندير|نطلب|نكوموندي|نبعث)|كيفاش\s*(نطلب|نكوموندي|ندير|نشري)|حاب\s*(نطلب|نشري|نكوموندي)|نحب\s*(نطلب|نشري)|أريد\s*(الطلب|الشراء)|بغيت\s*(نطلب|نشري)|comment\s*commander|je\s*veux\s*commander/i;
+    const isOrderIntent = orderIntentRe.test(cleanText);
+
+    const privateOrderGuide =
+`مرحباً بك في متجر *${storeName}*! 💚
+
+للقيام بطلبية بسهولة، أرسل لنا هنا في الخاص المعلومات التالية:
+1️⃣ *الاسم الكامل*
+2️⃣ *رقم الهاتف*
+3️⃣ *الولاية والبلدية*
+4️⃣ *اسم المنتج والكمية*
+
+${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''}🚚 التوصيل متوفر لجميع الولايات عبر *DHD Express* والدفع عند الاستلام!`;
+
+    if (isOrderIntent) {
+        return {
+            isOrderIntent: true,
+            reply: isComment
+                ? `مرحباً بك في ${storeName}! 💚 بعثنالك طريقة الطلب في الخاص (الرسائل)، تقدر تبعثلنا معلوماتك تماك ونأكدولك طلبيتك فوراً! 📩`
+                : privateOrderGuide,
+            privateReply: privateOrderGuide
+        };
+    }
+
+    const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
+    if (geminiKey) {
+        try {
+            const inv = await db.list('inventory').catch(() => []);
+            const prodSummary = inv.slice(0, 15).map((p) => `${p.name}: ${p.sellPrice || 0} دج`).join(' | ');
+            const feesContext = dhd.getFeesText() ? `\nأسعار التوصيل DHD Express:\n${dhd.getFeesText()}` : '';
+            const prompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (${storeName}) يتعامل مع DHD Express.\nالمنتجات المتوفرة: ${prodSummary || 'رفوف التنظيم وحاملة الأحذية'}.\n${storeUrl ? `رابط المتجر: ${storeUrl}.` : ''}${feesContext}\nأجب على ${isComment ? 'تعليق' : 'رسالة'} الزبون بالدارجة الجزائرية باختصار ولطف، وإذا سأل عن الطلب اطلب منه إرسال الاسم، الهاتف، الولاية والبلدية في الخاص.\n\nكلام الزبون: ${cleanText}`;
+            const aiRes = await axios.post(
+                `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+                { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 12000 }
+            );
+            const aiText = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+            if (aiText) {
+                return { isOrderIntent: false, reply: aiText, privateReply: '' };
+            }
+        } catch (aiErr) {
+            console.error('⚠️ تعذر رد Gemini على Meta (استخدام الرد الاحتياطي):', aiErr.message);
+        }
+    }
+
+    // Fallback ذكي بالدارجة إذا تعذر Gemini
+    let fallback = `مرحباً بك في متجر *${storeName}*! 💚 تفضل ابعثلنا واش تحتاج ولا أرسل (الاسم، الهاتف، الولاية والبلدية) في الخاص باش نأكدولك الطلبية فوراً.${storeUrl ? `\n🛍️ ${storeUrl}` : ''}`;
+    if (/توصيل|livraison|wilaya|ولاي|شحال.*توصيل/i.test(lower)) {
+        fallback = `مرحباً بك! 💚 التوصيل متوفر لجميع ولايات الجزائر مع DHD Express والدفع عند الاستلام. أرسلنا ولايتك واسم المنتج في الخاص نعطوك السعر المضبوط! 🚚`;
+    } else if (/سعر|شحال|بكم|prix|combien/i.test(lower)) {
+        fallback = `مرحباً بك في ${storeName}! 💚 ابعثلنا في الخاص ولا اذكر اسم المنتج اللي عجبك وراح نبعثولك السعر وكل التفاصيل فوراً! 📩`;
+    }
+    return { isOrderIntent: false, reply: fallback, privateReply: '' };
+}
+
+        // 🔗 Webhook لماسنجر وإنستغرام والتعليقات (Meta)
         if (pathname === '/webhook') {
             if (req.method === 'GET') {
                 const mode = urlObj.searchParams.get('hub.mode');
@@ -944,35 +1006,93 @@ const server = http.createServer(async (req, res) => {
                 res.end('EVENT_RECEIVED');
                 try {
                     const data = JSON.parse(rawBody.toString('utf8'));
-                    const pageToken = process.env.META_PAGE_TOKEN || config.meta_page_token;
-                    const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
-                    if (!pageToken || !geminiKey || !Array.isArray(data.entry)) return;
+                    const pageToken = process.env.META_PAGE_TOKEN || appSettings.metaPageToken || config.meta_page_token;
+                    if (!pageToken || !Array.isArray(data.entry)) return;
+                    const isIg = data.object === 'instagram';
+
                     for (const entry of data.entry) {
-                        for (const event of (entry.messaging || [])) {
-                            if (event.message && event.message.text && !event.message.is_echo && event.sender?.id) {
-                                const senderId = event.sender.id;
-                                const userText = event.message.text;
-                                const storeUrl = getStoreUrl();
-                                const feesContext = dhd.getFeesText() ? `\nأسعار التوصيل DHD Express:\n${dhd.getFeesText()}` : '';
-                                const prompt = `أنت مساعد خدمة زبائن لمتجر إلكتروني جزائري (${getStoreName()}) يتعامل مع DHD Express. رد بالدارجة الجزائرية باختصار ولطف. رابط المتجر: ${storeUrl}. ${feesContext}\n\nرسالة الزبون: ${userText}`;
-                                const aiRes = await axios.post(
-                                    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-                                    { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
-                                    { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 12000 }
-                                );
-                                const reply = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-                                if (reply) {
-                                    await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
-                                        recipient: { id: senderId },
-                                        message: { text: reply }
-                                    });
-                                    console.log(`💬 ✅ تم الرد على ماسنجر/إنستغرام (${senderId})`);
+                        const pageId = String(entry.id || '');
+
+                        // 1) رسائل الماسنجر والإنستغرام DM (entry.messaging)
+                        if (appSettings.metaAutoReply !== false) {
+                            for (const event of (entry.messaging || [])) {
+                                if (event.message && event.message.text && !event.message.is_echo && event.sender?.id && String(event.sender.id) !== pageId) {
+                                    const senderId = event.sender.id;
+                                    const ans = await generateMetaCustomerReply(event.message.text, false);
+                                    if (ans.reply) {
+                                        await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                            recipient: { id: senderId },
+                                            message: { text: ans.reply }
+                                        }, { timeout: 12000 });
+                                        console.log(`💬 ✅ تم الرد التلقائي على ${isIg ? 'إنستغرام' : 'ماسنجر'} (${senderId})`);
+                                    }
                                 }
+                            }
+                        }
+
+                        // 2) التعليقات ورسائل changes (فيسبوك feed + إنستغرام comments/messages)
+                        for (const ch of (entry.changes || [])) {
+                            const val = ch.value || {};
+                            if (ch.field === 'messages' && appSettings.metaAutoReply !== false) {
+                                const msgTxt = val.message?.text || val.text || '';
+                                const senderId = val.sender?.id || val.from?.id;
+                                if (msgTxt && senderId && String(senderId) !== pageId && !val.message?.is_echo) {
+                                    const ans = await generateMetaCustomerReply(msgTxt, false);
+                                    if (ans.reply) {
+                                        await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                            recipient: { id: senderId },
+                                            message: { text: ans.reply }
+                                        }, { timeout: 12000 });
+                                        console.log(`💬 ✅ تم الرد على رسالة إنستغرام (${senderId})`);
+                                    }
+                                }
+                            }
+
+                            // تعليقات فيسبوك (field === 'feed')
+                            if (ch.field === 'feed' && val.item === 'comment' && val.verb === 'add' && appSettings.metaAutoCommentReply !== false) {
+                                const commentId = val.comment_id;
+                                const commentText = String(val.message || '').trim();
+                                const fromId = String(val.from?.id || '');
+                                if (!commentId || !commentText || (pageId && fromId === pageId)) continue;
+                                const ans = await generateMetaCustomerReply(commentText, true);
+                                if (ans.reply) {
+                                    await axios.post(`https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}/comments?access_token=${encodeURIComponent(pageToken)}`, {
+                                        message: ans.reply
+                                    }, { timeout: 12000 }).catch((e) => console.error('⚠️ فشل الرد على تعليق FB:', e.response?.data || e.message));
+                                }
+                                if (ans.isOrderIntent && ans.privateReply) {
+                                    await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                        recipient: { comment_id: commentId },
+                                        message: { text: ans.privateReply }
+                                    }, { timeout: 12000 }).catch((e) => console.error('⚠️ فشل إرسال الخاص لتعليق FB:', e.response?.data || e.message));
+                                }
+                                console.log(`💬 ✅ تم الرد على تعليق فيسبوك (${commentId})`);
+                            }
+
+                            // تعليقات إنستغرام (field === 'comments')
+                            if (ch.field === 'comments' && appSettings.metaAutoCommentReply !== false) {
+                                const commentId = val.id;
+                                const commentText = String(val.text || '').trim();
+                                const fromId = String(val.from?.id || '');
+                                if (!commentId || !commentText || (pageId && fromId === pageId)) continue;
+                                const ans = await generateMetaCustomerReply(commentText, true);
+                                if (ans.reply) {
+                                    await axios.post(`https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}/replies?access_token=${encodeURIComponent(pageToken)}`, {
+                                        message: ans.reply
+                                    }, { timeout: 12000 }).catch((e) => console.error('⚠️ فشل الرد على تعليق IG:', e.response?.data || e.message));
+                                }
+                                if (ans.isOrderIntent && ans.privateReply) {
+                                    await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                        recipient: { comment_id: commentId },
+                                        message: { text: ans.privateReply }
+                                    }, { timeout: 12000 }).catch((e) => console.error('⚠️ فشل إرسال الخاص لتعليق IG:', e.response?.data || e.message));
+                                }
+                                console.log(`💬 ✅ تم الرد على تعليق إنستغرام (${commentId})`);
                             }
                         }
                     }
                 } catch (e) {
-                    console.error('⚠️ خطأ في Webhook Meta:', e.message);
+                    console.error('⚠️ خطأ في Webhook Meta:', e.response?.data || e.message);
                 }
                 return;
             }
@@ -1161,9 +1281,8 @@ const server = http.createServer(async (req, res) => {
 
         if (pathname === '/reply-old-messenger') {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            const pageToken = process.env.META_PAGE_TOKEN || config.meta_page_token;
-            const geminiKey = process.env.GEMINI_API_KEY || config.gemini_api_key;
-            if (!pageToken || !geminiKey) return res.end('❌ ناقص META_PAGE_TOKEN أو GEMINI_API_KEY');
+            const pageToken = process.env.META_PAGE_TOKEN || appSettings.metaPageToken || config.meta_page_token;
+            if (!pageToken) return res.end('❌ ناقص META_PAGE_TOKEN — أضفه في الإعدادات أو في Render');
             const convRes = await axios.get(`https://graph.facebook.com/v21.0/me/conversations?fields=participants,messages.limit(3){message,from}&access_token=${encodeURIComponent(pageToken)}`);
             const meRes = await axios.get(`https://graph.facebook.com/v21.0/me?fields=id&access_token=${encodeURIComponent(pageToken)}`);
             const pageId = meRes.data?.id;
@@ -1172,17 +1291,11 @@ const server = http.createServer(async (req, res) => {
                 const lastMsg = conv.messages?.data?.[0];
                 if (!lastMsg || !lastMsg.message || lastMsg.from?.id === pageId) continue;
                 const senderId = lastMsg.from?.id;
-                const prompt = `أنت مساعد خدمة زبائن لمتجر (${getStoreName()}) يتعامل مع DHD Express. رد بالدارجة الجزائرية باختصار. رابط المتجر: ${getStoreUrl()}.\n\nرسالة الزبون: ${lastMsg.message}`;
-                const aiRes = await axios.post(
-                    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-                    { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
-                    { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 12000 }
-                );
-                const reply = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-                if (reply && senderId) {
+                const ans = await generateMetaCustomerReply(lastMsg.message, false);
+                if (ans.reply && senderId) {
                     await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
                         recipient: { id: senderId },
-                        message: { text: reply }
+                        message: { text: ans.reply }
                     });
                     replied++;
                 }
@@ -1782,6 +1895,11 @@ const server = http.createServer(async (req, res) => {
             if (b.metaCurrencyRate !== undefined) {
                 patch.metaCurrencyRate = Math.max(1, Number(b.metaCurrencyRate) || 245);
             }
+            if (b.metaPageToken !== undefined && String(b.metaPageToken).trim()) {
+                patch.metaPageToken = String(b.metaPageToken).trim();
+            }
+            if (b.metaAutoReply !== undefined) patch.metaAutoReply = Boolean(b.metaAutoReply);
+            if (b.metaAutoCommentReply !== undefined) patch.metaAutoCommentReply = Boolean(b.metaAutoCommentReply);
             appSettings = await db.saveSettings(patch);
             if (patch.telegramBotToken) {
                 await telegramBot.initTelegramWebhook(patch.telegramBotToken, getPublicBaseUrl());
