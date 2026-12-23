@@ -783,13 +783,19 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
     const dhdOrders = cachedOrders.map((o) => {
         const norm = dhd.normalizeDhdStatus(o);
         const desk = o.desk_details || {};
+        const trInfo = dhd.getCachedTrackingInfo(norm.tracking) || {};
+        const deskLookup = dhd.getDeskInfoForOrder(norm.wilayaId, norm.wilayaName, trInfo.currentStation || desk.hub_name || '', o.commune || norm.address);
+        const officeName = desk.hub_name || desk.name || trInfo.currentStation || deskLookup?.officeName || (norm.wilayaName ? `مكتب DHD - ${norm.wilayaName}` : '');
+        const officePhone = desk.hub_location_phone || deskLookup?.officePhone || '';
         return {
             ...o,
             norm,
-            driverName: o.driver_name || '',
-            driverPhone: o.driver_phone || '',
-            officeName: desk.hub_name || desk.name || (norm.wilayaName ? `مكتب DHD - ${norm.wilayaName}` : ''),
-            officePhone: desk.hub_location_phone || ''
+            driverName: o.driver_name || trInfo.driverName || '',
+            driverPhone: o.driver_phone || trInfo.driverPhone || '',
+            officeName,
+            officePhone,
+            officeAddress: desk.hub_location_adresse || deskLookup?.officeAddress || '',
+            officeMap: desk.hub_location_map || deskLookup?.officeMap || ''
         };
     });
 
@@ -3548,6 +3554,15 @@ async function checkAndNotifyOrders() {
     cachedOrders = orders;
     console.log(`📦 إجمالي الطلبيات: ${cachedOrders.length}`);
 
+    // جلب تفاصيل الموصل ومكتب الولاية للطلبيات قيد التوصيل / في المركز / لم يرد
+    const activeToEnrich = cachedOrders.filter((o) => {
+        const nn = dhd.normalizeDhdStatus(o);
+        return nn.isInDelivery || nn.isTentative || nn.isAtHub;
+    }).slice(0, 25);
+    if (activeToEnrich.length > 0) {
+        await Promise.all(activeToEnrich.map((o) => dhd.fetchTrackingInfo(o.tracking, config).catch(() => null)));
+    }
+
     // مطابقة تلقائية: إذا حُذفت طلبية من DHD تُحذف أوتوماتيكياً من الطلبيات المؤكدة في السيستيم
     if (orders.length > 0) {
         const dhdTrackingSet = new Set();
@@ -3614,16 +3629,17 @@ async function checkAndNotifyOrders() {
         const customerPhone = n.phone;
         const city = n.address || n.wilayaName || 'مدينتك';
         const price = n.amount;
-        const driverName = order.driver_name;
-        const driverPhone = order.driver_phone;
-        const driverPhoneLine = driverPhone ? `👤 الموزع: *${driverName || 'المندوب'}*\n📞 هاتف الموزع: *${driverPhone}*\n` : '';
-
+        const trInfo = dhd.getCachedTrackingInfo(trackingCode) || {};
+        const driverName = order.driver_name || trInfo.driverName || '';
+        const driverPhone = order.driver_phone || trInfo.driverPhone || '';
         const deskInfo = order.desk_details || {};
-        const officeName = deskInfo.hub_name || deskInfo.name || `مكتب DHD Express - ${n.wilayaName}`;
-        const officeAddress = deskInfo.hub_location_adresse || `مكتب DHD Express بـ ${city}`;
-        const officePhone = deskInfo.hub_location_phone || driverPhone;
-        const officeMapsLink = deskInfo.hub_location_map || `https://www.google.com/maps/search/DHD+Express+${encodeURIComponent(n.wilayaName + ' ' + city)}`;
-        const officePhoneLine = officePhone ? `📞 هاتف المكتب للتواصل: *${officePhone}*\n` : '';
+        const deskLookup = dhd.getDeskInfoForOrder(n.wilayaId, n.wilayaName, trInfo.currentStation || deskInfo.hub_name || '', order.commune || city);
+        const officeName = deskInfo.hub_name || deskInfo.name || trInfo.currentStation || deskLookup?.officeName || `مكتب DHD Express - ${n.wilayaName}`;
+        const officeAddress = deskInfo.hub_location_adresse || deskLookup?.officeAddress || `مكتب DHD Express بـ ${city}`;
+        const officePhone = deskInfo.hub_location_phone || deskLookup?.officePhone || driverPhone;
+        const officeMapsLink = deskInfo.hub_location_map || deskLookup?.officeMap || `https://www.google.com/maps/search/DHD+Express+${encodeURIComponent(n.wilayaName + ' ' + city)}`;
+        const driverPhoneLine = (driverName || driverPhone) ? `👤 الموزع: *${driverName || 'المندوب'}*${driverPhone ? `\n📞 هاتف الموزع: *${driverPhone}*` : ''}\n` : '';
+        const officePhoneLine = officePhone ? `📞 هاتف المكتب (${officeName}): *${officePhone}*\n` : '';
 
         console.log(`🔎 [${trackingCode}] status="${n.rawStatus}" (${n.key}) | stopDesk=${n.isStopDesk} | phone=${customerPhone} | delivered=${n.isDelivered}`);
 

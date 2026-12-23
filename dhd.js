@@ -65,6 +65,8 @@ const WILAYA_ALIASES = {
 let cachedWilayas = [];
 let cachedCommunesByWilaya = new Map();
 let cachedFeesByWilaya = new Map();
+let cachedDesksList = [];
+let cachedTrackingInfo = new Map();
 let cachedFeesText = '';
 let lastMetaLoadAt = 0;
 
@@ -98,11 +100,40 @@ async function loadDhdMetadata(config) {
     const base = getBaseUrl(config?.dhd_api_url);
     const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
     try {
-        const [feesRes, wilayasRes, communesRes] = await Promise.all([
+        const [feesRes, wilayasRes, communesRes, desksRes] = await Promise.all([
             axios.get(`${base}/get/fees`, { headers, timeout: 12000 }),
             axios.get(`${base}/get/wilayas`, { headers, timeout: 12000 }),
-            axios.get(`${base}/get/communes`, { headers, timeout: 15000 }).catch(() => ({ data: [] }))
+            axios.get(`${base}/get/communes`, { headers, timeout: 15000 }).catch(() => ({ data: [] })),
+            axios.get(`${base}/get/desks`, { headers, timeout: 12000 }).catch(() => ({ data: {} }))
         ]);
+
+        const rawDesks = desksRes.data || {};
+        const parsedDesks = [];
+        if (rawDesks.my_desk && rawDesks.my_desk.location) {
+            parsedDesks.push({
+                name: rawDesks.my_desk.hub_name || '',
+                phone: rawDesks.my_desk.location.phone || '',
+                phone2: rawDesks.my_desk.location.phone2 || '',
+                wilaya: rawDesks.my_desk.location.wilaya || '',
+                commune: rawDesks.my_desk.location.commune || '',
+                adresse: rawDesks.my_desk.location.adresse || '',
+                map: rawDesks.my_desk.location.map || ''
+            });
+        }
+        if (Array.isArray(rawDesks.other_desks)) {
+            for (const d of rawDesks.other_desks) {
+                parsedDesks.push({
+                    name: d.name || '',
+                    phone: d.phone || '',
+                    phone2: d.phone2 || '',
+                    wilaya: d.wilaya || '',
+                    commune: d.commune || '',
+                    adresse: d.adresse || '',
+                    map: d.map || ''
+                });
+            }
+        }
+        if (parsedDesks.length > 0) cachedDesksList = parsedDesks;
 
         const feesList = feesRes.data?.livraison || [];
         const wilayasList = Array.isArray(wilayasRes.data) ? wilayasRes.data : [];
@@ -539,6 +570,86 @@ async function fetchDhdLabelPdf(tracking, config) {
     return { ok: false, error: 'لم يتوفر PDF مباشر من DHD — سيتم استخدام البوردورو المطابق في السيستيم' };
 }
 
+function getDeskInfoForOrder(wilayaId, wilayaName = '', stationName = '', commune = '') {
+    if (!cachedDesksList.length) return null;
+    const stNorm = stripText(stationName);
+    const wNorm = stripText(wilayaName);
+    const cNorm = stripText(commune);
+    const widNum = Number(wilayaId) || 0;
+
+    let match = null;
+    if (stNorm) {
+        match = cachedDesksList.find((d) => stripText(d.name) === stNorm || stripText(d.name).includes(stNorm) || stNorm.includes(stripText(d.name)));
+    }
+    if (!match && cNorm) {
+        match = cachedDesksList.find((d) => stripText(d.commune) === cNorm && (!widNum || new RegExp(`^0?${widNum}\\b`).test(String(d.name || ''))));
+    }
+    if (!match && widNum) {
+        match = cachedDesksList.find((d) => new RegExp(`^0?${widNum}\\s*-`).test(String(d.name || '').trim()));
+    }
+    if (!match && wNorm) {
+        match = cachedDesksList.find((d) => stripText(d.wilaya) === wNorm || stripText(d.name).includes(wNorm));
+    }
+    if (!match) return null;
+    return {
+        officeName: match.name || `مكتب DHD - ${match.wilaya || wilayaName}`,
+        officePhone: [match.phone, match.phone2].filter(Boolean).join(' / '),
+        officeAddress: match.adresse || '',
+        officeMap: match.map || ''
+    };
+}
+
+function getCachedTrackingInfo(tracking) {
+    return cachedTrackingInfo.get(String(tracking || '').trim()) || null;
+}
+
+async function fetchTrackingInfo(tracking, config, force = false) {
+    const tr = String(tracking || '').trim();
+    const token = getApiToken(config);
+    if (!tr || !token) return null;
+    const prev = cachedTrackingInfo.get(tr);
+    if (!force && prev && (Date.now() - prev.fetchedAt) < 120000) {
+        return prev;
+    }
+    const base = getBaseUrl(config?.dhd_api_url);
+    try {
+        const res = await axios.get(`${base}/get/tracking/info?tracking=${encodeURIComponent(tr)}`, {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+            timeout: 8000
+        });
+        const d = res.data || {};
+        const acts = Array.isArray(d.activity) ? d.activity : [];
+        let driverName = '';
+        let driverPhone = '';
+        let lastStation = String(d.currentStation || '').trim();
+        let lastReason = '';
+        for (let i = acts.length - 1; i >= 0; i--) {
+            const a = acts[i] || {};
+            if (!driverName && a.driver) driverName = String(a.driver).trim();
+            if (!lastStation && a.station) lastStation = String(a.station).trim();
+            if (!lastReason && a.reason) lastReason = String(a.reason).trim();
+            if (!driverPhone) {
+                const joined = `${a.driver || ''} ${a.details || ''} ${a.content || ''} ${a.reason || ''}`;
+                const pm = joined.match(/(?:\+?213|0)[\s.-]*[567](?:[\s.-]*\d){8}/);
+                if (pm) driverPhone = cleanLocalPhone(pm[0]);
+            }
+        }
+        const info = {
+            tracking: tr,
+            currentStation: lastStation,
+            driverName,
+            driverPhone,
+            lastReason,
+            activityCount: acts.length,
+            fetchedAt: Date.now()
+        };
+        cachedTrackingInfo.set(tr, info);
+        return info;
+    } catch (e) {
+        return prev || null;
+    }
+}
+
 module.exports = {
     WILAYA_ALIASES,
     stripText,
@@ -554,6 +665,9 @@ module.exports = {
     resolveWilayaAndCommune,
     cleanLocalPhone,
     fetchAllDhdOrders,
+    fetchTrackingInfo,
+    getCachedTrackingInfo,
+    getDeskInfoForOrder,
     fetchDhdLabelPdf,
     createDhdOrder,
     calculateOrderWeight,
