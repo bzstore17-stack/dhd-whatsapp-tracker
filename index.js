@@ -2606,11 +2606,15 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
     } catch (e) {}
 }
 
-                // ✅ فحص مستمر كل 5 دقائق + تذكير المعلّقين + التنبيهات الذكية
+                // ✅ فحص طلبيات DHD كل دقيقة (لتنبيهات محاولات الموزع في نفس الدقيقة)
+                setInterval(async () => {
+                    console.log('\n🔄 [فحص كل دقيقة] جاري فحص تحديثات DHD...');
+                    await checkAndNotifyOrders();
+                }, 60 * 1000);
+
+                // ✅ تذكير المعلّقين + التنبيهات الذكية كل 5 دقائق
                 setInterval(async () => {
                     if (isConnected) {
-                        console.log('\n🔄 [فحص دوري] جاري البحث عن طلبيات جديدة...');
-                        await checkAndNotifyOrders();
                         await runAutoFollowUpCycle();
                         await dispatchSmartAlerts(false);
                     }
@@ -3230,24 +3234,35 @@ ${storeLinkLine}
             await db.markSentOrder(trackingCode, 'DELIVERED_ADMIN');
         }
 
-        // 3) 📵 محاولة توصيل فاشلة / لم يرد -> رسالة مباشرة للزبون (واتساب + SMS)
-        if (n.isTentative && !db.hasSentOrder(trackingCode, `TENTATIVE_${n.rawStatus}`)) {
+        // 3) 📵 كل محاولة توصيل فاشلة / لم يرد (Tentative) -> رسالة SMS + واتساب في كل مرة تتكرر المحاولة
+        const tentStamp = String(
+            order.last_updated_at ||
+            order.updated_at ||
+            n.updatedAt ||
+            order.tentatives ||
+            order.status_reason ||
+            ''
+        ).trim();
+        const tentKey = `TENTATIVE_${n.rawStatus}_${tentStamp}`;
+        const productLabel = String(order.produit || '').trim() || parseOrderItems(order).map((i) => i.name).join(' + ') || 'طلبيتك';
+        if (n.isTentative && !db.hasSentOrder(trackingCode, tentKey)) {
             const tentativeMsg =
 `مرحباً ${honor} ${customerName} 👋
 
-📵 موزع شركة التوصيل *DHD Express* حاول يتصل بيك بخصوص طلبيتك رقم *${trackingCode}* وما قدرش يلحقك!
+📵 موزع شركة التوصيل *DHD Express* اتصل بيك الآن بخصوص طلبية *${productLabel}* (رقم *${trackingCode}*) ولم يجد رد!
 
 ${driverPhoneLine}📍 الولاية/العنوان: ${n.wilayaName} — ${city}
 💰 المبلغ: ${price.toLocaleString()} دج
 
-يرجى إبقاء هاتفك قريباً منك والرد على المكالمة (أو إعادة الاتصال بالموزع) باش توصلك طلبيتك في أقرب وقت وما ترجعش للمصدر.
-شكراً لك ${honor} لتفهمك 💚`;
-            const tentSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، الموزع اتصل بيك لطلبية ${trackingCode} ولم يجد رد${driverPhone ? ` (هاتف الموزع: ${driverPhone})` : ''}. يرجى الرد على الهاتف (${price} دج).`;
-            const tentVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. الموزع تاع دي إتش دي حاول يتصل بيك بخصوص طلبيتك وما قدرش يلحقك. عيشك خلي تليفونك قريب منك ورد على المكالمة، شكراً لك ${honor}.`;
+من فضلك عاود اتصل بالموزع أو ارفد الهاتف في المحاولة الجاية باش توصلك طلبيتك وما ترجعش. شكراً لك ${honor} 💚`;
+            const tentSms = `${getStoreName()}: مرحباً ${honor} ${customerName}، موزع التوصيل راه اتصل بيك بخصوص طلبية (${productLabel}) ولم يرد${driverPhone ? ` — من فضلك اتصل بيه ولا ارفد الهاتف: ${driverPhone}` : ' — من فضلك ارفد الهاتف عند الاتصال بك'}.`;
+            const tentVoice = `السلام عليكم ${honor} ${customerName}، معك متجر ${getStoreName()}. الموزع راه اتصل بيك على جال طلبية ${productLabel} وما رفدتش، عيشك عاود اتصل بيه ولا ارفد التليفون، شكراً لك ${honor}.`;
             const sent = await notifyCustomerBoth(customerPhone, tentativeMsg, tentSms, tentVoice);
-            if (sent.waOk || sent.smsOk) countSent++;
-            console.log(`📵 ✅ تم إرسال [تنبيه عدم الرد واتساب+SMS]: ${customerName} (${customerPhone}) - ${trackingCode}`);
-            await db.markSentOrder(trackingCode, `TENTATIVE_${n.rawStatus}`);
+            if (sent.waOk || sent.smsOk) {
+                countSent++;
+                console.log(`📵 ✅ تم إرسال [تنبيه محاولة الموزع #${tentStamp || 'new'} SMS+واتساب]: ${customerName} (${customerPhone}) - ${trackingCode}`);
+                await db.markSentOrder(trackingCode, tentKey);
+            }
         }
 
         // 4) 🚨 روتور / إلغاء -> تنبيه لكل الأدمن + Blacklist + إرجاع المخزون تلقائياً
