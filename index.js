@@ -13,7 +13,7 @@ const metaAds = require('./metaAds');
 const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
-const { computeFinancialSummary, matchInventoryProduct, parseOrderItems } = require('./finance');
+const { computeFinancialSummary, computeReturnResellMatches, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, getHonorific, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders, fetchRecentShopifyOrders, fulfillShopifyOrder, cancelShopifyOrder } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
@@ -790,6 +790,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     const partnerLedgerSummary = telegramBot.computePartnerLedgerSummary(sortedPartnerLedger, appSettings);
 
+    const returnResellMatches = computeReturnResellMatches({ dhdOrders: cachedOrders, shopifyOrders });
+
     return {
         userRole: sessionUser?.role || 'admin',
         userName: sessionUser?.name || 'الأدمن',
@@ -818,6 +820,7 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         } : summary,
         shopifyOrders,
         dhdOrders,
+        returnResellMatches,
         inventory: isStaffOnly ? [] : inventory,
         stockMovements: isStaffOnly ? [] : stockMovements,
         expenses: isStaffOnly ? [] : expenses,
@@ -2176,6 +2179,66 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true, sentCount, message: sentCount > 0 ? `🔔 تم إرسال ${sentCount} تنبيه ذكي للواتساب وتيليجرام` : '✅ لا توجد تنبيهات ذكية حرجة حالياً' });
         }
 
+        // ⚡ أتمتة إعادة توجيه الروتور لزبون آخر في نفس الولاية
+        if (pathname === '/api/return-resell/notify' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const returnTracking = String(b.returnTracking || '').trim();
+            const candidateId = String(b.candidateId || '').trim();
+            const cand = candidateId ? await db.get('shopify_orders', candidateId) : null;
+            if (!cand) return sendJson(res, 404, { error: 'طلبية الزبون المرشح غير موجودة' });
+
+            const honor = getHonorific(cand.customerName);
+            const prodTxt = (cand.items || []).map((i) => i.name).join(' + ') || 'المنتج';
+            let waSent = false;
+            if (isConnected && cand.phone) {
+                const waId = formatWhatsAppNumber(cand.phone);
+                if (waId) {
+                    const msgText = `مرحباً ${honor} *${cand.customerName}* 👋\n\n⚡ *خبر سار!* طلبيتك (*${prodTxt}*) راهي متوفرة حالياً في ولاية *${cand.wilaya}* وتقدر توصلك سريعاً!\n💰 المبلغ: *${Math.round(Number(cand.totalAmount) || 0).toLocaleString()} دج*\n\nهل نأكدولك توجيهها لعنوانك (${cand.commune || cand.wilaya}) اليوم؟ رد بنعم فقط. 💚`;
+                    try {
+                        await sendWhatsAppMessage(waId, msgText);
+                        waSent = true;
+                    } catch (e) {}
+                }
+            }
+            cand.history = [...(cand.history || []), { at: new Date().toISOString(), event: `اقتراح توجيه روتور سريع (${returnTracking})` }];
+            await db.upsert('shopify_orders', cand);
+            await sendAdminAlert(
+                `⚡ *توجيه روتور في نفس الولاية*\n\n📦 طرد الروتور: *${returnTracking}*\n👤 الزبون الجديد: *${cand.customerName}* (${cand.phone})\n📍 ${cand.wilaya} - ${cand.commune}\n💰 المبلغ: *${Math.round(Number(cand.totalAmount) || 0).toLocaleString()} دج*\n\n${waSent ? '✅ تم إرسال رسالة تأكيد سريع للزبون في الواتساب.' : '⚠️ تواصل مع الزبون أو الموزع لتحويل الطرد.'}`
+            ).catch(() => {});
+            await logActivity(getActorName(req, sessionUser), 'إشعار توجيه روتور', `${returnTracking} -> ${cand.customerName}`);
+            return sendJson(res, 200, { ok: true, waSent, message: waSent ? `📲 تم إرسال عرض التوصيل السريع إلى ${cand.customerName} وإشعار الأدمن` : '✅ تم إشعار الأدمن ببيانات التحويل' });
+        }
+
+        if (pathname === '/api/return-resell/mark-done' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const returnTracking = String(b.returnTracking || '').trim();
+            const candidateId = String(b.candidateId || '').trim();
+            const actor = getActorName(req, sessionUser);
+            const cand = candidateId ? await db.get('shopify_orders', candidateId) : null;
+            if (cand) {
+                cand.confirmationStatus = 'sent_to_dhd';
+                cand.dhdTracking = returnTracking || cand.dhdTracking;
+                cand.resoldReturnDone = true;
+                cand.resoldFromTracking = returnTracking;
+                cand.resoldAssignedTracking = returnTracking;
+                cand.confirmedBy = actor;
+                cand.updatedAt = new Date().toISOString();
+                cand.history = [...(cand.history || []), { at: cand.updatedAt, event: `تم إعادة توجيه الروتور (${returnTracking}) لهذا الزبون بواسطة ${actor}` }];
+                await db.upsert('shopify_orders', cand);
+            }
+            const shOrdersAll = await db.list('shopify_orders');
+            const origRet = shOrdersAll.find((o) => o.dhdTracking === returnTracking && o._id !== candidateId);
+            if (origRet) {
+                origRet.resoldDone = true;
+                origRet.history = [...(origRet.history || []), { at: new Date().toISOString(), event: `تم إعادة بيع الطرد لزبون آخر في نفس الولاية (${cand?.customerName || ''})` }];
+                await db.upsert('shopify_orders', origRet);
+            }
+            await logActivity(actor, 'اعتماد إعادة توجيه روتور', `${returnTracking} -> ${cand?.customerName || candidateId}`);
+            return sendJson(res, 200, { ok: true, message: `✅ تم تحويل الروتور ${returnTracking} بنجاح وتفادي خسارة الرجوع!` });
+        }
+
         // 🏷️ تحميل / عرض البوردورو الرسمي مباشرة من DHD Express (PDF) مع fallback تلقائي
         if (pathname === '/api/print/dhd-label' && req.method === 'GET') {
             const tracking = String(urlObj.searchParams.get('tracking') || '').trim();
@@ -3067,6 +3130,20 @@ async function checkAndNotifyOrders() {
         } catch (syncErr) {
             console.error('⚠️ خطأ أثناء مطابقة الحذف التلقائي مع DHD:', syncErr.message);
         }
+
+        // ⚡ تنبيه تلقائي عند رصد روتور قابل لإعادة التوجيه لزبون في نفس الولاية
+        try {
+            const shListForResell = await db.list('shopify_orders');
+            const resellMatches = computeReturnResellMatches({ dhdOrders: cachedOrders, shopifyOrders: shListForResell });
+            for (const m of resellMatches) {
+                const alertKey = `RESELL_${m.returnTracking}_${m.candidateId}`;
+                if (db.hasSentOrder(alertKey, 'RESELL_ALERT')) continue;
+                await sendAdminAlert(
+                    `⚡ *فرصة استرجاع روتور بدون خسارة!*\n\n📦 طرد روتور في *${m.returnWilaya}*: *${m.returnTracking}*\n🛍️ المنتج: *${m.returnProduct}*\n\n👤 يوجد زبون في نفس الولاية ينتظر نفس المنتج:\n• الاسم: *${m.candidateName}* (${m.candidatePhone})\n• البلدية: *${m.candidateCommune}*\n• المبلغ: *${Math.round(m.candidateAmount).toLocaleString()} دج*\n\nافتح تبويب *تتبع الطلبيات ← إعادة توجيه الروتور* لتحويل الطرد مع الموزع مباشرة!`
+                );
+                await db.markSentOrder(alertKey, 'RESELL_ALERT');
+            }
+        } catch (resellErr) {}
     }
 
     if (!isConnected) return;

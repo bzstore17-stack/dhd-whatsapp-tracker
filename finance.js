@@ -682,8 +682,129 @@ function computeFinancialSummary({
     };
 }
 
+function normalizeMatchText(s) {
+    return String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function sameWilaya(a, b) {
+    if (a.wilayaId && b.wilayaId && Number(a.wilayaId) === Number(b.wilayaId)) return true;
+    const wa = normalizeMatchText(a.wilayaName || a.wilaya);
+    const wb = normalizeMatchText(b.wilayaName || b.wilaya);
+    return Boolean(wa && wb && (wa === wb || wa.includes(wb) || wb.includes(wa)));
+}
+
+function productOverlapScore(prodA, prodB) {
+    const a = normalizeMatchText(prodA);
+    const b = normalizeMatchText(prodB);
+    if (!a || !b) return 0;
+    if (a === b || a.includes(b) || b.includes(a)) return 2;
+    const tokensA = a.split(' ').filter((w) => w.length >= 3);
+    const tokensB = new Set(b.split(' ').filter((w) => w.length >= 3));
+    let common = 0;
+    for (const t of tokensA) {
+        if (tokensB.has(t)) common++;
+    }
+    return common >= 2 ? 2 : (common === 1 ? 1 : 0);
+}
+
+// ⚡ مطابقة الطرود المرتجعة (روتور في الولاية) مع زبائن نفس الولاية لإعادة التوجيه السريع
+function computeReturnResellMatches({ dhdOrders = [], shopifyOrders = [] } = {}) {
+    const resoldTrackings = new Set(
+        shopifyOrders
+            .filter((o) => o.resoldReturnDone && o.resoldFromTracking)
+            .map((o) => String(o.resoldFromTracking).trim())
+    );
+    const activeCandidates = shopifyOrders.filter((o) =>
+        ['pending_confirmation', 'confirmed', 'no_answer', 'phone_off'].includes(o.confirmationStatus) &&
+        !o.resoldAssignedTracking
+    );
+    if (activeCandidates.length === 0) return [];
+
+    const returnedUnits = [];
+    const seenTrack = new Set();
+
+    for (const o of dhdOrders) {
+        const ns = normalizeDhdStatus(o);
+        if (!ns.isReturn || !ns.tracking || seenTrack.has(ns.tracking) || resoldTrackings.has(ns.tracking)) continue;
+        seenTrack.add(ns.tracking);
+        const prod = String(o.produit || '').trim() || parseOrderItems(o).map((i) => i.name).join(' + ') || 'منتج';
+        returnedUnits.push({
+            tracking: ns.tracking,
+            customerName: ns.name,
+            phone: ns.phone,
+            wilayaId: ns.wilayaId,
+            wilayaName: ns.wilayaName,
+            productText: prod,
+            amount: ns.amount,
+            rawStatus: ns.rawStatus || 'روتور',
+            updatedAt: ns.updatedAt
+        });
+    }
+
+    for (const so of shopifyOrders) {
+        if (so.trackingStatus !== 'refused' || !so.dhdTracking || seenTrack.has(so.dhdTracking) || resoldTrackings.has(so.dhdTracking) || so.resoldDone) continue;
+        seenTrack.add(so.dhdTracking);
+        returnedUnits.push({
+            tracking: so.dhdTracking,
+            customerName: so.customerName,
+            phone: so.phone,
+            wilayaId: so.wilayaId,
+            wilayaName: so.wilaya,
+            productText: (so.items || []).map((i) => i.name).join(' + ') || 'منتج',
+            amount: Number(so.totalAmount) || 0,
+            rawStatus: 'رفض الزبون الطلبية',
+            updatedAt: so.updatedAt
+        });
+    }
+
+    const matches = [];
+    for (const ret of returnedUnits) {
+        const scored = [];
+        for (const cand of activeCandidates) {
+            if (!sameWilaya(ret, cand)) continue;
+            const candProd = (cand.items || []).map((i) => i.name).join(' + ') || '';
+            const pScore = productOverlapScore(ret.productText, candProd);
+            if (pScore <= 0) continue;
+            scored.push({
+                candidateId: cand._id,
+                candidateRef: cand.shopifyOrderName || cand.reference,
+                candidateName: cand.customerName,
+                candidatePhone: cand.phone,
+                candidateWilaya: cand.wilaya,
+                candidateCommune: cand.commune,
+                candidateProduct: candProd,
+                candidateAmount: Number(cand.totalAmount) || 0,
+                candidateStatus: cand.confirmationStatus,
+                matchScore: pScore
+            });
+        }
+        if (scored.length === 0) continue;
+        scored.sort((a, b) => b.matchScore - a.matchScore || (a.candidateStatus === 'confirmed' ? -1 : 1));
+        const best = scored[0];
+        matches.push({
+            returnTracking: ret.tracking,
+            returnCustomer: ret.customerName,
+            returnWilaya: ret.wilayaName,
+            returnProduct: ret.productText,
+            returnAmount: ret.amount,
+            returnStatus: ret.rawStatus,
+            matchQuality: best.matchScore >= 2 ? 'تطابق تام (نفس الولاية والمنتج)' : 'تطابق قريب (نفس الولاية)',
+            ...best,
+            alternativesCount: scored.length - 1
+        });
+    }
+    return matches;
+}
+
 module.exports = {
     parseOrderItems,
     matchInventoryProduct,
-    computeFinancialSummary
+    computeFinancialSummary,
+    computeReturnResellMatches
 };

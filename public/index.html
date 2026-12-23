@@ -234,6 +234,27 @@
         </div>
 
         <div id="ordersSub-tracking" class="orders-subpanel" style="display:none">
+        <div class="panel" style="border:1px solid rgba(245,158,11,0.4)">
+          <div class="panel-header">
+            <h3>⚡ أتمتة إعادة توجيه الروتور في نفس الولاية (<span id="resellMatchCount">0</span>)</h3>
+          </div>
+          <p class="text-muted" style="font-size:12.5px;margin-top:0">عند رجوع أي طرد روتور، يطابقه السيستيم تلقائياً مع أقرب زبون في نفس الولاية طالب نفس المنتج لتحويله مباشرة مع الموزع وتفادي تكلفة الرجوع.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>طرد الروتور</th>
+                  <th>الولاية والمنتج</th>
+                  <th>الزبون المقترح في نفس الولاية</th>
+                  <th>درجة التطابق</th>
+                  <th>إجراءات التحويل</th>
+                </tr>
+              </thead>
+              <tbody id="returnResellBody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="panel">
           <div class="panel-header">
             <h3>📍 تتبع الطلبيات بعد الإرسال (<span id="postTrackCount">0</span>)</h3>

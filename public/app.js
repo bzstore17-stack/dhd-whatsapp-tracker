@@ -777,6 +777,25 @@ function renderOrders() {
   }
 
   // ===== تتبع الطلبيات بعد الإرسال (Post-Dispatch Tracking) =====
+  const resellList = state.dashboard.returnResellMatches || [];
+  const resellCnt = document.getElementById('resellMatchCount');
+  if (resellCnt) resellCnt.textContent = resellList.length;
+  const resellBody = document.getElementById('returnResellBody');
+  if (resellBody) {
+    resellBody.innerHTML = resellList.length === 0
+      ? '<tr><td colspan="5" class="empty">لا توجد فرص إعادة توجيه روتور متاحة حالياً.</td></tr>'
+      : resellList.map((m) => `<tr>
+        <td><code>${esc(m.returnTracking)}</code><div class="text-muted" style="font-size:11.5px">${esc(m.returnCustomer || '')} • ${esc(m.returnStatus || 'روتور')}</div></td>
+        <td><b>${esc(m.returnWilaya)}</b><div class="text-muted" style="font-size:12px">${esc(m.returnProduct)} (${fmtMoney(m.returnAmount)})</div></td>
+        <td><b>${esc(m.candidateName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(m.candidatePhone)}</div><div class="text-muted" style="font-size:11.5px">${esc(m.candidateCommune || '')} • ${esc(m.candidateRef || '')}</div></td>
+        <td><span class="badge ${m.matchScore >= 2 ? 'badge-green' : 'badge-amber'}">${esc(m.matchQuality)}</span>${m.alternativesCount > 0 ? `<div class="text-muted" style="font-size:11px">+${m.alternativesCount} زبون آخر</div>` : ''}</td>
+        <td><div class="actions-cell">
+          <button class="btn btn-sm btn-primary" onclick="notifyReturnResell('${esc(m.returnTracking)}','${esc(m.candidateId)}',this)">📲 تواصل وتوجيه</button>
+          <button class="btn btn-sm btn-info" onclick="markReturnResellDone('${esc(m.returnTracking)}','${esc(m.candidateId)}',this)">✅ تم التحويل</button>
+        </div></td>
+      </tr>`).join('');
+  }
+
   const sentOrders = shOrders.filter((o) =>
     o.confirmationStatus === 'sent_to_dhd' || Boolean(o.dhdTracking) || (o.trackingStatus && o.trackingStatus !== 'none')
   );
@@ -2811,4 +2830,37 @@ async function deleteWorkerLog(id) {
     toast('🗑️ تم حذف السجل');
     await loadDashboard();
   } catch (e) { toast(e.message, true); }
+}
+
+async function notifyReturnResell(returnTracking, candidateId, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/return-resell/notify', {
+      method: 'POST',
+      body: JSON.stringify({ returnTracking, candidateId })
+    });
+    toast(res.message || '✅ تم إرسال إشعار التوجيه السريع');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function markReturnResellDone(returnTracking, candidateId, btn) {
+  if (!confirm(`تأكيد تحويل طرد الروتور ${returnTracking} لهذا الزبون؟`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/return-resell/mark-done', {
+      method: 'POST',
+      body: JSON.stringify({ returnTracking, candidateId })
+    });
+    toast(res.message || '✅ تم تحويل الطرد بنجاح');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
