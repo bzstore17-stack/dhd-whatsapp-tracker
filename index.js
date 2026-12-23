@@ -399,6 +399,41 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
     return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent, smsFallbackSent };
 }
 
+function scheduleDraftTwoMinuteCheck(draftId) {
+    if (!draftId) return;
+    setTimeout(async () => {
+        try {
+            const ord = await db.get('shopify_orders', draftId);
+            if (!ord || ord.confirmationStatus !== 'draft_pending') return;
+
+            let followSent = false;
+            if (appSettings.autoRecoverDrafts !== false && isConnected && ord.phone && !ord.draftFollowUpSentAt) {
+                const waId = formatWhatsAppNumber(ord.phone);
+                if (waId) {
+                    const honor = getHonorific(ord.customerName);
+                    const prodTxt = (ord.items || []).map((i) => i.name).join(' و ') || 'طلبيتك';
+                    try {
+                        await sendWhatsAppMessage(
+                            waId,
+                            `📝 *Draft*\n\nتذكير لطيف ${honor} *${ord.customerName}* 👋\nمازال ما رديتش علينا لتأكيد طلبية *${prodTxt}* (${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج).\n✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن، شكراً لك ${honor}! 💚`
+                        );
+                        followSent = true;
+                        ord.draftFollowUpSentAt = new Date().toISOString();
+                        ord.history = [...(ord.history || []), { at: ord.draftFollowUpSentAt, event: 'تم إرسال تذكير Draft بعد دقيقتين لعدم تأكيد الزبون' }];
+                        await db.upsert('shopify_orders', ord);
+                    } catch (e) {}
+                }
+            }
+
+            await sendToAdmins(
+                `📝 *Draft — تنبيه بعد دقيقتين (الزبون لم يؤكد بعد)*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة تذكير ثانية للزبون في الواتساب.' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
+            ).catch(() => {});
+        } catch (e) {
+            console.error('⚠️ خطأ في فحص Draft بعد دقيقتين:', e.message);
+        }
+    }, 2 * 60 * 1000);
+}
+
 async function handleIncomingDraftOrder(draftPayload) {
     if (!draftPayload || draftPayload.status === 'completed' || draftPayload.completed_at) {
         return { skipped: true };
@@ -427,6 +462,7 @@ async function handleIncomingDraftOrder(draftPayload) {
                     existing.lastConfirmSentAt = new Date().toISOString();
                     existing.history = [...(existing.history || []), { at: existing.lastConfirmSentAt, event: 'تم إرسال رسالة استرجاع المسودة بعد تحديث الهاتف' }];
                     await db.upsert('shopify_orders', existing);
+                    scheduleDraftTwoMinuteCheck(existing._id);
                 } catch (e) {}
             }
         }
@@ -457,9 +493,13 @@ async function handleIncomingDraftOrder(draftPayload) {
         }
     }
 
-    await sendToAdmins(
-        `📝 *Draft — طلبية مسودة / غير مكتملة في Shopify!*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}* (${draftOrder.phone || 'بدون رقم بعد'})\n📍 ${draftOrder.wilaya} - ${draftOrder.commune}\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*\n${waSent ? '📨 تم إرسال رسالة استرجاع للزبون في الواتساب.' : '⏳ بانتظار المراجعة من لوحة التحكم.'}`
-    ).catch(() => {});
+    if (waSent || draftOrder.phone) {
+        scheduleDraftTwoMinuteCheck(draftOrder._id);
+    } else {
+        await sendToAdmins(
+            `📝 *Draft — طلبية مسودة بدون رقم هاتف*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}*\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*`
+        ).catch(() => {});
+    }
 
     return { ok: true, order: draftOrder, waSent };
 }
