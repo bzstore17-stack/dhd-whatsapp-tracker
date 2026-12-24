@@ -2893,10 +2893,10 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             return sendJson(res, 200, { ok: true });
         }
 
-        // 🔔 إرسال التنبيهات الذكية فوراً على الواتساب وتيليجرام
+        // 🔔 إرسال التنبيهات الذكية فوراً على الواتساب فقط (تيليجرام مخصص لحسابات الشراكة)
         if (pathname === '/api/smart-alerts/dispatch' && req.method === 'POST') {
             const sentCount = await dispatchSmartAlerts(true);
-            return sendJson(res, 200, { ok: true, sentCount, message: sentCount > 0 ? `🔔 تم إرسال ${sentCount} تنبيه ذكي للواتساب وتيليجرام` : '✅ لا توجد تنبيهات ذكية حرجة حالياً' });
+            return sendJson(res, 200, { ok: true, sentCount, message: sentCount > 0 ? `🔔 تم إرسال ${sentCount} تنبيه ذكي للواتساب` : '✅ لا توجد تنبيهات ذكية حرجة حالياً' });
         }
 
         // ⚡ أتمتة إعادة توجيه الروتور لزبون آخر في نفس الولاية
@@ -3409,14 +3409,6 @@ async function dispatchSmartAlerts(forceAll = false) {
             toSend.map((a) => `*${a.title}*\n   ${a.detail}`).join('\n\n');
 
         if (isConnected) await sendToAdmins(msgText).catch(() => {});
-        const tgTok = telegramBot.getTelegramToken(appSettings, config);
-        if (tgTok && appSettings.telegramGroupId) {
-            await axios.post(`https://api.telegram.org/bot${tgTok}/sendMessage`, {
-                chat_id: appSettings.telegramGroupId,
-                text: msgText,
-                parse_mode: 'Markdown'
-            }, { timeout: 10000 }).catch(() => {});
-        }
         return toSend.length;
     } catch (e) {
         return 0;

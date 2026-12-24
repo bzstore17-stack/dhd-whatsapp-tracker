@@ -2809,7 +2809,7 @@ async function dispatchSmartAlertsNow(btn) {
   if (btn) btn.disabled = true;
   try {
     const res = await api('/api/smart-alerts/dispatch', { method: 'POST', body: JSON.stringify({ force: true }) });
-    toast(res.sent > 0 ? `✅ تم إرسال ${res.sent} تنبيه ذكي للواتساب وتيليجرام` : (res.message || '✅ لا توجد تنبيهات ذكية جديدة'));
+    toast(res.sent > 0 ? `✅ تم إرسال ${res.sent} تنبيه ذكي للواتساب` : (res.message || '✅ لا توجد تنبيهات ذكية جديدة'));
   } catch (e) {
     toast(e.message, true);
   } finally {
