@@ -23,6 +23,7 @@ const COLLECTIONS = [
     'workers',
     'worker_logs',
     'social_posts',
+    'daily_snapshots',
     'settings'
 ];
 
@@ -181,6 +182,11 @@ async function getSettings(defaults = {}) {
         workAlarmEnabled: true,
         adminWorkAlarmTime: '09:00',
         staffWorkAlarmTime: '10:00',
+        smtpHost: '',
+        smtpPort: 465,
+        smtpUser: '',
+        smtpPass: '',
+        resendApiKey: '',
         autoFollowUp: true,
         followUpDelayMinutes: 120,
         partner1Name: 'زينو بوزكري',

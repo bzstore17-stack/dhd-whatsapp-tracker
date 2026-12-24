@@ -258,7 +258,7 @@ async function toggleAlertsAndTest() {
   document.getElementById('staffForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/staff', {
+      const res = await api('/api/staff', {
         method: 'POST',
         body: JSON.stringify({
           username: document.getElementById('staffUsername').value.trim(),
@@ -268,7 +268,19 @@ async function toggleAlertsAndTest() {
         })
       });
       document.getElementById('staffForm').reset();
-      toast('✅ تم إضافة حساب الموظف');
+      const box = document.getElementById('staffInviteResultBox');
+      if (box && res.inviteUrl) {
+        box.style.display = 'block';
+        box.innerHTML = `
+          <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!'}</b></div>
+          <div style="font-size:12.5px;margin:6px 0">🔗 رابط الموظف (الدخول + تحميل التطبيق): <code dir="ltr">${esc(res.inviteUrl)}</code> • 🔑 الكود: <code dir="ltr">${esc(res.inviteCode)}</code></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm btn-primary" onclick="navigator.clipboard.writeText('${esc(res.inviteUrl)}\\nالإيميل: ${esc(res.user?.email || '')}\\nالكود: ${esc(res.inviteCode)}');toast('✅ تم نسخ الرابط والكود')">📋 نسخ الرابط والكود</button>
+            ${res.mailtoUrl ? `<a href="${esc(res.mailtoUrl)}" class="btn btn-sm btn-info">📧 إرسال عبر تطبيق الإيميل</a>` : ''}
+          </div>
+        `;
+      }
+      toast(res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل بنجاح' : '✅ تم إضافة حساب الموظف');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });
@@ -620,6 +632,8 @@ function renderOverview() {
   document.getElementById('urgentAlertsBox').innerHTML = (smartHtml || baseHtml)
     ? `${smartHtml}${baseHtml}`
     : '<div class="empty">✅ كل شيء ممتاز! لا توجد تنبيهات ذكية أو عاجلة حالياً.</div>';
+
+  renderDailyStatsBox(sum.todayStats || null);
 
   const actBox = document.getElementById('activityLogBox');
   if (actBox) {
@@ -1297,6 +1311,9 @@ function renderSettingsAndBlacklist() {
     document.getElementById('setWorkAlarmEnabled').checked = st.workAlarmEnabled !== false;
     document.getElementById('setAdminAlarmTime').value = st.adminWorkAlarmTime || '09:00';
     document.getElementById('setStaffAlarmTime').value = st.staffWorkAlarmTime || '10:00';
+  }
+  if (document.getElementById('setSmtpUser')) {
+    document.getElementById('setSmtpUser').value = st.smtpUser || '';
   }
   state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
 
@@ -2246,6 +2263,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('loginScreen').style.display = 'none';
       await loadWilayas();
       await loadDashboard();
+      if (isStaffMode || new URLSearchParams(window.location.search).get('invite') === '1') {
+        const desc = document.getElementById('staffWelcomeDesc');
+        if (desc && loginRes.name) {
+          desc.textContent = `مرحباً ${loginRes.name}! تم تسجيل دخولك بنجاح في BZ STORE. اضغط الزر أدناه لتحميل التطبيق على هاتفك.`;
+        }
+        openModal('staffAppDownloadModal');
+      }
     } catch (err) {
       errEl.textContent = err.message;
     }
@@ -2439,8 +2463,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       maxReturnRateAlert: Number(document.getElementById('setMaxReturnAlert')?.value) || 30,
       workAlarmEnabled: document.getElementById('setWorkAlarmEnabled') ? document.getElementById('setWorkAlarmEnabled').checked : true,
       adminWorkAlarmTime: document.getElementById('setAdminAlarmTime')?.value.trim() || '09:00',
-      staffWorkAlarmTime: document.getElementById('setStaffAlarmTime')?.value.trim() || '10:00'
+      staffWorkAlarmTime: document.getElementById('setStaffAlarmTime')?.value.trim() || '10:00',
+      smtpUser: document.getElementById('setSmtpUser')?.value.trim() || ''
     };
+    const smtpPass = document.getElementById('setSmtpPass')?.value.trim();
+    if (smtpPass) body.smtpPass = smtpPass;
     const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
     if (shAdm) body.shopifyAdminToken = shAdm;
     const tgTok = document.getElementById('setTelegramBotToken')?.value.trim();
@@ -2630,7 +2657,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('staffForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/staff', {
+      const res = await api('/api/staff', {
         method: 'POST',
         body: JSON.stringify({
           username: document.getElementById('staffUsername').value.trim(),
@@ -2640,7 +2667,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         })
       });
       document.getElementById('staffForm').reset();
-      toast('✅ تم إضافة حساب الموظف');
+      const box = document.getElementById('staffInviteResultBox');
+      if (box && res.inviteUrl) {
+        box.style.display = 'block';
+        box.innerHTML = `
+          <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!'}</b></div>
+          <div style="font-size:12.5px;margin:6px 0">🔗 رابط الموظف (الدخول + تحميل التطبيق): <code dir="ltr">${esc(res.inviteUrl)}</code> • 🔑 الكود: <code dir="ltr">${esc(res.inviteCode)}</code></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm btn-primary" onclick="navigator.clipboard.writeText('${esc(res.inviteUrl)}\\nالإيميل: ${esc(res.user?.email || '')}\\nالكود: ${esc(res.inviteCode)}');toast('✅ تم نسخ الرابط والكود')">📋 نسخ الرابط والكود</button>
+            ${res.mailtoUrl ? `<a href="${esc(res.mailtoUrl)}" class="btn btn-sm btn-info">📧 إرسال عبر تطبيق الإيميل</a>` : ''}
+          </div>
+        `;
+      }
+      toast(res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل بنجاح' : '✅ تم إضافة حساب الموظف');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });
@@ -2725,7 +2764,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   updateAlertBtnUI();
-  if (sessionStorage.getItem('bz_entered') === '1') {
+  const urlParams = new URLSearchParams(window.location.search);
+  const invEmail = urlParams.get('email');
+  if (urlParams.get('invite') === '1' || invEmail) {
+    const sel = document.getElementById('loginActorName');
+    if (sel) {
+      sel.value = '__staff__';
+      toggleStaffEmailField('__staff__');
+    }
+    const emailInp = document.getElementById('loginEmailOrUser');
+    if (emailInp && invEmail) emailInp.value = invEmail;
+    sessionStorage.removeItem('bz_entered');
+    const ls = document.getElementById('loginScreen');
+    if (ls) ls.style.display = 'grid';
+  } else if (sessionStorage.getItem('bz_entered') === '1') {
     const ls = document.getElementById('loginScreen');
     if (ls) ls.style.display = 'none';
   }
@@ -3163,6 +3215,41 @@ function testWorkAlarmNow() {
     triggerWorkAlarm('⏰ منبه الأدمن والشريك — BZ STORE', 'تجربة المنبه! يتم تنبيه الأدمن والشريك يومياً على 09:00 صباحاً، وبدء العمل للعمال والموظفين على 10:00 صباحاً.', `${st.adminWorkAlarmTime || '09:00'} / ${st.staffWorkAlarmTime || '10:00'}`);
   } else {
     triggerWorkAlarm('🔔 منبه بدء العمل — BZ STORE', 'تم بدء العمل حالاً! بالتوفيق في تأكيد ومتابعة الطلبيات.', `${st.staffWorkAlarmTime || '10:00'} صباحاً`);
+  }
+}
+
+function renderDailyStatsBox(stats, customLabel = '') {
+  const box = document.getElementById('dailyStatsBox');
+  if (!box) return;
+  if (!stats) {
+    box.innerHTML = '<div class="empty">جاري تحميل إحصائيات اليوم...</div>';
+    return;
+  }
+  const ordersHtml = (stats.orders || []).length === 0
+    ? '<div class="text-muted" style="font-size:12.5px;margin-top:8px">لا توجد طلبيات مسجلة في هذا التاريخ (العداد يتصفر تلقائياً على 12:00 ليلاً).</div>'
+    : `<div class="table-wrap" style="margin-top:10px;max-height:220px;overflow:auto"><table><thead><tr><th>التتبع</th><th>الزبون</th><th>الولاية</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>${stats.orders.map((o) => `<tr><td><code>${esc(o.tracking)}</code></td><td>${esc(o.client)}</td><td>${esc(o.wilaya)}</td><td>${fmtMoney(o.amount)}</td><td><span class="badge badge-${esc(o.color || 'blue')}">${esc(o.status)}</span></td></tr>`).join('')}</tbody></table></div>`;
+
+  box.innerHTML = `
+    <div style="font-size:12.5px;color:var(--muted);margin-bottom:8px">📅 التاريخ المعروض: <b style="color:#fff">${esc(customLabel || stats.date)}</b></div>
+    <div class="kpi-grid">
+      <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>شحال بعثنا (شحن DHD)</span><span>🚚</span></div><div class="kpi-value">${stats.shippedCount || 0}</div></div>
+      <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>التوصيلات الجارية</span><span>🚗</span></div><div class="kpi-value">${stats.inDeliveryCount || 0}</div></div>
+      <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>شحال ليفرينا (تم التسليم)</span><span>✅</span></div><div class="kpi-value text-green">${stats.deliveredCount || 0}</div><div class="kpi-sub">${fmtMoney(stats.deliveredRevenue || 0)}</div></div>
+      <div class="kpi-card" style="--kpi-color:#ef4444"><div class="kpi-label"><span>شحال روتور / ملغاة</span><span>🚨</span></div><div class="kpi-value text-red">${stats.returnedCount || 0}</div></div>
+    </div>
+    ${ordersHtml}
+  `;
+}
+
+async function loadStatsForDate(dateStr) {
+  if (!dateStr) return;
+  const picker = document.getElementById('historyDatePicker');
+  if (picker) picker.value = dateStr;
+  try {
+    const res = await api(`/api/stats/by-date?date=${encodeURIComponent(dateStr)}`);
+    if (res.stats) renderDailyStatsBox(res.stats, dateStr === '2026-05-16' ? '16 ماي (2026-05-16)' : dateStr);
+  } catch (e) {
+    toast(e.message, true);
   }
 }
 

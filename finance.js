@@ -597,6 +597,8 @@ function computeFinancialSummary({
         });
     }
 
+    const todayStats = computeDateStats({ dhdOrders, shopifyOrders });
+
     return {
         revenue: {
             delivered: deliveredRevenue,
@@ -678,7 +680,8 @@ function computeFinancialSummary({
         supplierDebt,
         dailySeries,
         monthlyGoal,
-        smartAlerts
+        smartAlerts,
+        todayStats
     };
 }
 
@@ -802,9 +805,94 @@ function computeReturnResellMatches({ dhdOrders = [], shopifyOrders = [] } = {})
     return matches;
 }
 
+function getAlgiersDateStr(d = new Date()) {
+    try {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers' }).format(d);
+    } catch (e) {
+        return new Date(d.getTime() + 3600000).toISOString().slice(0, 10);
+    }
+}
+
+function toAlgiersDateStr(raw) {
+    if (!raw) return '';
+    const s = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s) && !s.includes('T')) return s.slice(0, 10);
+    const dt = new Date(s);
+    if (isNaN(dt.getTime())) return s.slice(0, 10);
+    return getAlgiersDateStr(dt);
+}
+
+// إحصائيات يوم محدد (للتحديث كل 24 ساعة عند 00:00 + فحص أي تاريخ مثل 16 ماي)
+function computeDateStats({ dhdOrders = [], shopifyOrders = [], targetDate = '' } = {}) {
+    const dateStr = targetDate || getAlgiersDateStr(new Date());
+    let shippedCount = 0;
+    let inDeliveryCount = 0;
+    let deliveredCount = 0;
+    let returnedCount = 0;
+    let deliveredRevenue = 0;
+
+    const ordersList = [];
+    for (const o of dhdOrders) {
+        const ns = normalizeDhdStatus(o);
+        const createdD = toAlgiersDateStr(o.created_at);
+        const livredD = toAlgiersDateStr(o.livred_at || o.last_updated_at || ns.updatedAt);
+        const retD = toAlgiersDateStr(o.return_asked_at || o.last_updated_at || ns.updatedAt);
+        const updD = toAlgiersDateStr(o.last_updated_at || ns.updatedAt || o.created_at);
+
+        const isShippedOnDate = createdD === dateStr;
+        const isDeliveredOnDate = ns.isDelivered && (livredD === dateStr || (!o.livred_at && createdD === dateStr));
+        const isReturnedOnDate = (ns.isReturn || ns.isCancelled) && (retD === dateStr || (!o.return_asked_at && createdD === dateStr));
+        const isInDeliveryOnDate = ns.isInDelivery && (updD === dateStr || createdD === dateStr);
+
+        if (isShippedOnDate) shippedCount++;
+        if (isDeliveredOnDate) {
+            deliveredCount++;
+            deliveredRevenue += ns.amount;
+        }
+        if (isReturnedOnDate) returnedCount++;
+        if (isInDeliveryOnDate) inDeliveryCount++;
+
+        if (isShippedOnDate || isDeliveredOnDate || isReturnedOnDate || isInDeliveryOnDate) {
+            ordersList.push({
+                tracking: ns.tracking,
+                client: ns.name,
+                phone: ns.phone,
+                wilaya: ns.wilayaName,
+                amount: ns.amount,
+                status: ns.labelAr,
+                color: ns.color,
+                createdAt: createdD
+            });
+        }
+    }
+
+    let newShopifyCount = 0;
+    let confirmedCount = 0;
+    for (const so of shopifyOrders) {
+        if (toAlgiersDateStr(so.createdAt) === dateStr) newShopifyCount++;
+        if ((so.confirmationStatus === 'confirmed' || so.confirmationStatus === 'sent_to_dhd') && toAlgiersDateStr(so.updatedAt || so.createdAt) === dateStr) {
+            confirmedCount++;
+        }
+    }
+
+    return {
+        date: dateStr,
+        shippedCount,
+        inDeliveryCount,
+        deliveredCount,
+        returnedCount,
+        newShopifyCount,
+        confirmedCount,
+        deliveredRevenue,
+        orders: ordersList.slice(0, 60)
+    };
+}
+
 module.exports = {
     parseOrderItems,
     matchInventoryProduct,
     computeFinancialSummary,
-    computeReturnResellMatches
+    computeReturnResellMatches,
+    computeDateStats,
+    getAlgiersDateStr
 };

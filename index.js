@@ -14,7 +14,8 @@ const googleSheets = require('./googleSheets');
 const telegramBot = require('./telegramBot');
 const productResearch = require('./productResearch');
 const socialPublisher = require('./socialPublisher');
-const { computeFinancialSummary, computeReturnResellMatches, matchInventoryProduct, parseOrderItems } = require('./finance');
+const emailService = require('./emailService');
+const { computeFinancialSummary, computeReturnResellMatches, computeDateStats, getAlgiersDateStr, matchInventoryProduct, parseOrderItems } = require('./finance');
 const { verifyShopifyHmac, parseShopifyOrder, parseShopifyDraftOrder, getHonorific, buildConfirmationMessage, buildSecondConfirmButtonMessage, buildSmsConfirmationMessage, buildDraftRecoveryMessage, fetchShopifyDraftOrders, fetchRecentShopifyOrders, fulfillShopifyOrder, cancelShopifyOrder } = require('./shopify');
 const { askAccountingAgent, askTrackingAgent, detectOrderConfirmationIntent, GEMINI_MODEL } = require('./agents');
 
@@ -855,6 +856,10 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         workAlarmEnabled: appSettings.workAlarmEnabled !== false,
         adminWorkAlarmTime: appSettings.adminWorkAlarmTime || '09:00',
         staffWorkAlarmTime: appSettings.staffWorkAlarmTime || '10:00',
+        smtpHost: isStaffOnly ? '' : (appSettings.smtpHost || ''),
+        smtpPort: appSettings.smtpPort || 465,
+        smtpUser: isStaffOnly ? '' : (appSettings.smtpUser || ''),
+        smtpConfigured: Boolean((process.env.SMTP_USER && process.env.SMTP_PASS) || (appSettings.smtpUser && appSettings.smtpPass) || process.env.RESEND_API_KEY || appSettings.resendApiKey),
         metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config)),
         googleSheetWebhookUrl: isStaffOnly ? '' : (appSettings.googleSheetWebhookUrl || ''),
         googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
@@ -872,7 +877,7 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         maxCampaignCpaAlert: appSettings.maxCampaignCpaAlert ?? 1200,
         maxReturnRateAlert: appSettings.maxReturnRateAlert ?? 30,
         syncTelegramToFinance: appSettings.syncTelegramToFinance !== false,
-        staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, role: u.role || 'confirm_only', createdAt: u.createdAt }))
+        staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, email: u.email || '', role: u.role || 'confirm_only', createdAt: u.createdAt }))
     };
 
     const sortedActivity = activityLogs
@@ -1413,6 +1418,13 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
         // ===== REST API =====
         if (pathname === '/api/dashboard' && req.method === 'GET') {
             return sendJson(res, 200, await buildDashboardPayload(sessionUser));
+        }
+
+        if (pathname === '/api/stats/by-date' && req.method === 'GET') {
+            const targetDate = String(urlObj.searchParams.get('date') || '').trim() || getAlgiersDateStr(new Date());
+            const shopifyOrders = await db.list('shopify_orders');
+            const stats = computeDateStats({ dhdOrders: cachedOrders, shopifyOrders, targetDate });
+            return sendJson(res, 200, { ok: true, stats });
         }
 
         if (pathname === '/api/dhd/meta' && req.method === 'GET') {
@@ -2014,6 +2026,11 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             if (b.workAlarmEnabled !== undefined) patch.workAlarmEnabled = Boolean(b.workAlarmEnabled);
             if (b.adminWorkAlarmTime !== undefined) patch.adminWorkAlarmTime = String(b.adminWorkAlarmTime || '09:00').trim() || '09:00';
             if (b.staffWorkAlarmTime !== undefined) patch.staffWorkAlarmTime = String(b.staffWorkAlarmTime || '10:00').trim() || '10:00';
+            if (b.smtpHost !== undefined) patch.smtpHost = String(b.smtpHost || '').trim();
+            if (b.smtpPort !== undefined) patch.smtpPort = Number(b.smtpPort) || 465;
+            if (b.smtpUser !== undefined) patch.smtpUser = String(b.smtpUser || '').trim();
+            if (b.smtpPass !== undefined && String(b.smtpPass).trim()) patch.smtpPass = String(b.smtpPass).trim();
+            if (b.resendApiKey !== undefined && String(b.resendApiKey).trim()) patch.resendApiKey = String(b.resendApiKey).trim();
             appSettings = await db.saveSettings(patch);
             if (patch.telegramBotToken) {
                 await telegramBot.initTelegramWebhook(patch.telegramBotToken, getPublicBaseUrl());
@@ -2141,7 +2158,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             return res.end(JSON.stringify(backup, null, 2));
         }
 
-        // 👥 إدارة حسابات الموظفين بصلاحيات محددة (بالإيميل)
+        // 👥 إدارة حسابات الموظفين بصلاحيات محددة (بالإيميل + إرسال رابط الدعوة والتطبيق)
         if (pathname === '/api/staff' && req.method === 'POST') {
             const raw = await readRawBody(req);
             const b = JSON.parse(raw.toString('utf8') || '{}');
@@ -2160,9 +2177,35 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 createdAt: new Date().toISOString()
             };
             appSettings = await db.saveSettings({ staffUsers: [...current, newUser] });
-            const roleLbl = role === 'admin' ? 'أدمن' : (role === 'tracking_only' ? 'تتبع فقط' : 'تأكيد فقط');
+            const roleLbl = role === 'admin' ? 'أدمن كامل' : (role === 'tracking_only' ? 'موظف تتبع الطلبيات فقط' : 'موظف تأكيد الطلبيات فقط');
             await logActivity('الإدارة', 'إضافة حساب موظف', `${newUser.username}${email ? ` (${email})` : ''} — ${roleLbl}`);
-            return sendJson(res, 200, { ok: true, user: { _id: newUser._id, username: newUser.username, email, role } });
+
+            const inviteUrl = `${getPublicBaseUrl()}/?invite=1${email ? `&email=${encodeURIComponent(email)}` : ''}`;
+            let emailRes = { ok: false };
+            if (email) {
+                emailRes = await emailService.sendStaffInviteEmail({
+                    toEmail: email,
+                    staffName: newUser.username,
+                    roleLabel: roleLbl,
+                    inviteCode: pw,
+                    inviteUrl,
+                    storeName: getStoreName(),
+                    settings: appSettings
+                });
+            }
+            const subjectEnc = encodeURIComponent(`دعوة عمل في ${getStoreName()} — رابط الدخول والتطبيق`);
+            const bodyEnc = encodeURIComponent(`مرحباً ${newUser.username}،\nتمت إضافتك في ${getStoreName()} (${roleLbl}).\nالإيميل: ${email}\nكود الدخول: ${pw}\nرابط الدخول وتحميل التطبيق:\n${inviteUrl}`);
+            const mailtoUrl = email ? `mailto:${encodeURIComponent(email)}?subject=${subjectEnc}&body=${bodyEnc}` : '';
+
+            return sendJson(res, 200, {
+                ok: true,
+                user: { _id: newUser._id, username: newUser.username, email, role },
+                inviteUrl,
+                inviteCode: pw,
+                emailSent: Boolean(emailRes.ok),
+                emailError: emailRes.error || '',
+                mailtoUrl
+            });
         }
         const staffDelMatch = pathname.match(/^\/api\/staff\/([^/]+)$/);
         if (staffDelMatch && req.method === 'DELETE') {
@@ -2874,6 +2917,22 @@ async function runDailySocialPublishCycle() {
     }
 }
 
+async function runMidnightDailyReset() {
+    try {
+        const yesterday = new Date(Date.now() - 3600 * 1000 * 2);
+        const yDate = getAlgiersDateStr(yesterday);
+        const shOrders = await db.list('shopify_orders');
+        const snap = computeDateStats({ dhdOrders: cachedOrders, shopifyOrders: shOrders, targetDate: yDate });
+        await db.upsert('daily_snapshots', { _id: `snap_${yDate}`, ...snap, savedAt: new Date().toISOString() });
+        await logActivity('النظام (00:00)', 'تحديث الـ 24 ساعة وتصفير عداد اليوم', `أمس ${yDate}: شحن ${snap.shippedCount} | توصيل ${snap.deliveredCount} | روتور ${snap.returnedCount}`);
+        if (isConnected) {
+            await sendToAdmins(
+                `🌙 *تحديث الـ 24 ساعة (12:00 ليلاً)*\n\nتم تصفير عداد اليوم بنجاح وبداية يوم جديد! 🔄\n\n📊 *حصيلة يوم ${yDate}:*\n🚚 بعثنا: *${snap.shippedCount}* طلبية\n✅ ليفرينا: *${snap.deliveredCount}* (${Math.round(snap.deliveredRevenue).toLocaleString()} دج)\n🚨 روتور: *${snap.returnedCount}*`
+            ).catch(() => {});
+        }
+    } catch (e) {}
+}
+
 async function sendWorkStartWhatsAppAlarm(alarmTime = '10:00') {
     try {
         await sendToAdmins(`🔔 *منبه بدء العمل (${alarmTime} صباحاً)*\n\nتم بدء العمل حالاً في *${getStoreName()}*! تم تنبيه الموظفين والعمال في الموقع والواتساب. ✅`).catch(() => {});
@@ -3065,6 +3124,10 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                     if (appSettings.autoSocialPublish && currentTime === socHour && lastCheckedMinute !== `soc_${currentTime}`) {
                         lastCheckedMinute = `soc_${currentTime}`;
                         runDailySocialPublishCycle();
+                    }
+                    if (currentTime === '00:00' && lastCheckedMinute !== `midnight_${getAlgiersDateStr(now)}`) {
+                        lastCheckedMinute = `midnight_${getAlgiersDateStr(now)}`;
+                        runMidnightDailyReset();
                     }
                     if (!isConnected) return;
                     if (appSettings.workAlarmEnabled !== false) {
