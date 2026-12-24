@@ -699,6 +699,8 @@ function renderOrders() {
       const btns = [
         confirmSelect,
         `<button class="btn btn-sm btn-info" onclick="openWaChatModal('${oid}')" title="محادثة واتساب مباشرة">💬 محادثة</button>`,
+        `<button class="btn btn-sm btn-warn" onclick="triggerAiVoiceCall('${oid}', this)" title="مكالمة ذكاء اصطناعي للتأكيد">📞 مكالمة AI</button>`,
+        `<button class="btn btn-sm" onclick="requestOrderGps('${oid}', this)" title="طلب الموقع الجغرافي GPS">📍 GPS</button>`,
         `<button class="btn btn-sm" onclick="shopifyAction('${oid}','resend')" title="إعادة إرسال تأكيد">🔄</button>`,
         `<button class="btn btn-sm" onclick="openEditOrderModal('${oid}','editOrdConfirmStatus')" title="تعديل كامل">✏️</button>`,
         `<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`,
@@ -715,6 +717,7 @@ function renderOrders() {
         </td>
         <td>
           ${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div>
+          ${o.gpsMapsLink ? `<div style="margin-top:3px"><a href="${esc(o.gpsMapsLink)}" target="_blank" class="badge badge-green" style="font-size:10.5px;text-decoration:none">📍 موقع GPS</a></div>` : (o.landmark ? `<div class="text-muted" style="font-size:11px">📍 ${esc(o.landmark)}</div>` : '')}
           <button class="btn btn-sm" style="margin-top:4px;padding:2px 6px;font-size:10.5px" onclick="openEditOrderModal('${oid}','editOrdWilaya')">✏️ ولاية/بلدية</button>
         </td>
         <td>
@@ -1314,6 +1317,11 @@ function renderSettingsAndBlacklist() {
   }
   if (document.getElementById('setSmtpUser')) {
     document.getElementById('setSmtpUser').value = st.smtpUser || '';
+  }
+  if (document.getElementById('setCommissionPerDelivered')) {
+    document.getElementById('setCommissionPerDelivered').value = st.commissionPerDelivered ?? 100;
+    document.getElementById('setVapiAssistantId').value = st.vapiAssistantId || '';
+    document.getElementById('setVapiPhoneNumberId').value = st.vapiPhoneNumberId || '';
   }
   state.appsScriptTemplate = st.googleAppsScriptTemplate || '';
 
@@ -2464,8 +2472,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       workAlarmEnabled: document.getElementById('setWorkAlarmEnabled') ? document.getElementById('setWorkAlarmEnabled').checked : true,
       adminWorkAlarmTime: document.getElementById('setAdminAlarmTime')?.value.trim() || '09:00',
       staffWorkAlarmTime: document.getElementById('setStaffAlarmTime')?.value.trim() || '10:00',
-      smtpUser: document.getElementById('setSmtpUser')?.value.trim() || ''
+      smtpUser: document.getElementById('setSmtpUser')?.value.trim() || '',
+      commissionPerDelivered: Number(document.getElementById('setCommissionPerDelivered')?.value) || 0,
+      vapiAssistantId: document.getElementById('setVapiAssistantId')?.value.trim() || '',
+      vapiPhoneNumberId: document.getElementById('setVapiPhoneNumberId')?.value.trim() || ''
     };
+    const vapiKey = document.getElementById('setVapiApiKey')?.value.trim();
+    if (vapiKey) body.vapiApiKey = vapiKey;
     const smtpPass = document.getElementById('setSmtpPass')?.value.trim();
     if (smtpPass) body.smtpPass = smtpPass;
     const shAdm = document.getElementById('setShopifyAdminToken')?.value.trim();
@@ -2746,11 +2759,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('supplierForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/suppliers', {
+      const res = await api('/api/suppliers', {
         method: 'POST',
         body: JSON.stringify({
           name: document.getElementById('supName').value.trim(),
           productName: document.getElementById('supProduct').value.trim(),
+          productId: document.getElementById('supProductId')?.value || '',
+          qty: Number(document.getElementById('supQty')?.value) || 0,
           totalAmount: Number(document.getElementById('supTotal').value) || 0,
           paidAmount: Number(document.getElementById('supPaid').value) || 0,
           note: document.getElementById('supNote').value.trim()
@@ -2758,7 +2773,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       document.getElementById('supplierForm').reset();
       closeModal('supplierModal');
-      toast('✅ تم تسجيل فاتورة المورد');
+      toast(res.stockUpdated ? '✅ تم تسجيل الفاتورة وزيادة الكمية في المخزون تلقائياً!' : '✅ تم تسجيل فاتورة المورد');
       await loadDashboard();
     } catch (err) { toast(err.message, true); }
   });
@@ -2836,6 +2851,12 @@ function printSelectedOrders() {
 }
 
 function openSupplierModal() {
+  const sel = document.getElementById('supProductId');
+  if (sel) {
+    const inv = state.dashboard?.inventory || [];
+    sel.innerHTML = '<option value="">-- بدون ربط بالمخزون --</option>' +
+      inv.map((p) => `<option value="${esc(p._id)}">${esc(p.name)} (الحالي: ${p.quantity})</option>`).join('');
+  }
   openModal('supplierModal');
 }
 
@@ -2934,6 +2955,21 @@ function renderWorkers() {
           <button class="btn btn-sm ${l.paid ? '' : 'btn-primary'}" onclick="toggleWorkerLogPaid('${esc(l._id)}')">${l.paid ? 'إلغاء الدفع' : '💵 دفع'}</button>
           <button class="btn btn-sm btn-danger" onclick="deleteWorkerLog('${esc(l._id)}')">🗑️</button>
         </div></td>
+      </tr>`).join('');
+  }
+
+  const kpiBody = document.getElementById('staffKpisBody');
+  if (kpiBody) {
+    const kList = state.dashboard?.summary?.staffKpis || [];
+    kpiBody.innerHTML = kList.length === 0
+      ? '<tr><td colspan="6" class="empty">لا توجد طلبيات مؤكدة لحساب العمولات بعد.</td></tr>'
+      : kList.map((k) => `<tr>
+        <td><b>${esc(k.name)}</b></td>
+        <td>${k.confirmed}</td>
+        <td class="text-green"><b>${k.delivered}</b></td>
+        <td class="text-red">${k.returned}</td>
+        <td><span class="badge ${k.deliveryRate >= 70 ? 'badge-green' : 'badge-amber'}">${k.deliveryRate}%</span></td>
+        <td><b class="text-green">${fmtMoney(k.commissionDzd)}</b></td>
       </tr>`).join('');
   }
 }
@@ -3043,6 +3079,78 @@ function renderSocialPublisher() {
           </div></td>
         </tr>`;
       }).join('');
+  }
+
+  const revs = state.dashboard?.customerReviews || [];
+  const revCnt = document.getElementById('reviewsCount');
+  if (revCnt) revCnt.textContent = revs.length;
+  const revGrid = document.getElementById('reviewsGrid');
+  if (revGrid) {
+    revGrid.innerHTML = revs.length === 0
+      ? '<div class="empty" style="grid-column:1/-1">ستظهر هنا آراء وصور الزبائن الـ 5 نجوم بمجرد ردهم على رسالة التقييم بعد التسليم.</div>'
+      : revs.map((r) => `
+        <div class="panel" style="margin:0;background:rgba(15,23,42,0.55)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <b>⭐ ${esc(r.customerName)}</b>
+            <button class="btn btn-sm btn-danger" onclick="deleteReview('${esc(r._id)}')">🗑️</button>
+          </div>
+          <div class="text-muted" style="font-size:11.5px;margin-bottom:6px">${esc(r.tracking || '')} • ${fmtDate(r.createdAt)}</div>
+          <div style="font-size:13px;line-height:1.6;margin-bottom:8px">"${esc(r.comment)}"</div>
+          ${r.imageDataUrl ? `<img src="${esc(r.imageDataUrl)}" style="max-width:100%;max-height:160px;border-radius:8px;margin-bottom:8px">` : ''}
+          <button type="button" class="btn btn-sm btn-info" onclick="useReviewInSocialPost('${esc(r.customerName)}', this.dataset.txt)" data-txt="${esc(r.comment)}">📲 استخدام في منشور FB/IG</button>
+        </div>
+      `).join('');
+  }
+}
+
+function useReviewInSocialPost(name, txt) {
+  document.getElementById('socCaption').value = `⭐ رأي زبوننا الكريم (${name}):\n"${txt}"\n\nشكراً على ثقتكم في BZ STORE! 💚\nللطلب تواصلوا معنا في الخاص 📩`;
+  toast('✨ تم نسخ رأي الزبون في محرر المنشور');
+}
+
+async function deleteReview(id) {
+  try {
+    await api(`/api/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await loadDashboard();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function closeCurrentMonthNow(btn) {
+  const m = new Date().toISOString().slice(0, 7);
+  if (!confirm(`اعتماد وإقفال حسابات شهر ${m} بين الشريكين؟`)) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/finance/monthly-closing', { method: 'POST', body: JSON.stringify({ month: m }) });
+    toast(res.message || '✅ تم إقفال الشهر');
+    if (res.closing?._id) window.open(`/api/print/monthly-closing?id=${encodeURIComponent(res.closing._id)}`, '_blank');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function requestOrderGps(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(`/api/shopify-orders/${encodeURIComponent(id)}/request-gps`, { method: 'POST' });
+    toast(res.message || '📍 تم إرسال رابط GPS للزبون');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function triggerAiVoiceCall(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api(`/api/shopify-orders/${encodeURIComponent(id)}/ai-call`, { method: 'POST' });
+    toast(res.message || '📞 تم إطلاق المكالمة الصوتية');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

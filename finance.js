@@ -598,6 +598,7 @@ function computeFinancialSummary({
     }
 
     const todayStats = computeDateStats({ dhdOrders, shopifyOrders });
+    const staffKpis = computeStaffKpis({ dhdOrders, shopifyOrders, commissionPerDelivered: Number(settings.commissionPerDelivered ?? 100) });
 
     return {
         revenue: {
@@ -681,7 +682,8 @@ function computeFinancialSummary({
         dailySeries,
         monthlyGoal,
         smartAlerts,
-        todayStats
+        todayStats,
+        staffKpis
     };
 }
 
@@ -888,11 +890,50 @@ function computeDateStats({ dhdOrders = [], shopifyOrders = [], targetDate = '' 
     };
 }
 
+// 🏆 حساب أداء وعمولات موظفي التأكيد على الطلبيات المسلّمة (#22)
+function computeStaffKpis({ dhdOrders = [], shopifyOrders = [], commissionPerDelivered = 100 } = {}) {
+    const dhdByTrack = new Map();
+    for (const d of dhdOrders) {
+        const ns = normalizeDhdStatus(d);
+        if (ns.tracking) dhdByTrack.set(ns.tracking, ns);
+    }
+
+    const map = new Map();
+    for (const o of shopifyOrders) {
+        const who = String(o.confirmedBy || '').trim();
+        if (!who) continue;
+        if (!map.has(who)) {
+            map.set(who, { name: who, confirmed: 0, delivered: 0, returned: 0, inTransit: 0, deliveryRate: 0, commissionDzd: 0 });
+        }
+        const st = map.get(who);
+        st.confirmed++;
+        const dhdMatch = o.dhdTracking ? dhdByTrack.get(String(o.dhdTracking).trim()) : null;
+        const isDel = o.trackingStatus === 'delivered' || Boolean(dhdMatch?.isDelivered);
+        const isRet = o.trackingStatus === 'refused' || Boolean(dhdMatch?.isReturn || dhdMatch?.isCancelled);
+        if (isDel) st.delivered++;
+        else if (isRet) st.returned++;
+        else st.inTransit++;
+    }
+
+    const rate = Math.max(0, Number(commissionPerDelivered) || 0);
+    return Array.from(map.values())
+        .map((st) => {
+            const closed = st.delivered + st.returned;
+            return {
+                ...st,
+                deliveryRate: closed > 0 ? Math.round((st.delivered / closed) * 100) : 0,
+                commissionDzd: Math.round(st.delivered * rate)
+            };
+        })
+        .sort((a, b) => b.delivered - a.delivered || b.confirmed - a.confirmed);
+}
+
 module.exports = {
     parseOrderItems,
     matchInventoryProduct,
     computeFinancialSummary,
     computeReturnResellMatches,
     computeDateStats,
+    computeStaffKpis,
     getAlgiersDateStr
 };

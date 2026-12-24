@@ -476,6 +476,8 @@
           </div>
           <div class="topbar-actions">
             <a class="btn" href="/api/print/finance" target="_blank">🖨️ تقرير PDF</a>
+            <a class="btn btn-info" href="/api/print/monthly-closing" target="_blank">🤝 تصفية الشهر PDF</a>
+            <button class="btn btn-primary" onclick="closeCurrentMonthNow(this)">🔒 اعتماد وإقفال الشهر</button>
             <button class="btn btn-info" onclick="openSettlementModal()">🏦 تسجيل دفعة DHD</button>
             <button class="btn btn-warn" onclick="openAdModal()">📣 + حملة إعلانات</button>
             <button class="btn btn-danger" onclick="openExpenseModal()">+ تسجيل مصروف</button>
@@ -640,6 +642,13 @@
               </table>
             </div>
           </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <h3>⭐ آراء وتقييمات الزبائن (5 نجوم + صور بعد التسليم) (<span id="reviewsCount">0</span>)</h3>
+          </div>
+          <div id="reviewsGrid" class="grid-2"></div>
         </div>
       </section>
 
@@ -1139,6 +1148,28 @@
                 </div>
                 <button type="button" class="btn btn-sm btn-warn" style="margin-top:8px" onclick="testWorkAlarmNow()">🔔 تجربة رنة المنبه الآن</button>
               </div>
+
+              <div class="field full" style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px">
+                <label>🏆 عمولة موظف التأكيد والمكالمات الصوتية الآلية (#22 و #24)</label>
+                <div class="grid-2" style="gap:10px">
+                  <div class="form-group">
+                    <label>عمولة كل طلبية مسلّمة (دج)</label>
+                    <input id="setCommissionPerDelivered" type="number" min="0" step="10" value="100" placeholder="100">
+                  </div>
+                  <div class="form-group">
+                    <label>Vapi.ai API Key (مكالمات AI بالدارجة)</label>
+                    <input id="setVapiApiKey" type="password" placeholder="اتركه فارغاً لعدم التغيير" dir="ltr">
+                  </div>
+                  <div class="form-group">
+                    <label>Vapi Assistant ID</label>
+                    <input id="setVapiAssistantId" type="text" placeholder="asst_..." dir="ltr">
+                  </div>
+                  <div class="form-group">
+                    <label>Vapi Phone Number ID</label>
+                    <input id="setVapiPhoneNumberId" type="text" placeholder="pn_..." dir="ltr">
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
@@ -1272,6 +1303,13 @@
             </div>
           </div>
         </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <h3>⭐ آراء وتقييمات الزبائن (5 نجوم + صور بعد التسليم) (<span id="reviewsCount">0</span>)</h3>
+          </div>
+          <div id="reviewsGrid" class="grid-2"></div>
+        </div>
       </section>
 
       <!-- ===== 7. العمال والأجور + بوت رسائل العمال ===== -->
@@ -1347,10 +1385,20 @@
             <label style="display:flex;align-items:center;gap:6px;font-size:13px"><input id="wlogPaid" type="checkbox"> مدفوع</label>
             <button type="submit" class="btn btn-primary">+ تسجيل اليومية</button>
           </form>
-          <div class="table-wrap">
+            <div class="table-wrap">
             <table>
               <thead><tr><th>اليوم</th><th>العامل</th><th>المدة</th><th>المبلغ (حق العرق)</th><th>الحالة ومن خلّص</th><th>ملاحظة</th><th>إجراءات</th></tr></thead>
               <tbody id="workerLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header"><h3>🏆 أداء وعمولات موظفي التأكيد (على الطلبيات المسلّمة)</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>الموظف / المسؤول</th><th>طلبيات مؤكدة</th><th>تم تسليمها ✅</th><th>روتور 🚨</th><th>نسبة التسليم</th><th>العمولة المستحقة</th></tr></thead>
+              <tbody id="staffKpisBody"></tbody>
             </table>
           </div>
         </div>
@@ -1885,6 +1933,16 @@
           <div class="field">
             <label>السلعة / البيان</label>
             <input id="supProduct" class="input" placeholder="مثال: 50 قطعة حامل أحذية">
+          </div>
+          <div class="field">
+            <label>ربط بمنتج في المخزون (يزيد الكمية تلقائياً)</label>
+            <select id="supProductId" class="input">
+              <option value="">-- بدون ربط بالمخزون --</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>الكمية المشتراة (قطعة)</label>
+            <input id="supQty" type="number" min="0" step="1" class="input" placeholder="0">
           </div>
           <div class="field">
             <label>إجمالي الفاتورة (دج) *</label>

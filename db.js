@@ -24,6 +24,8 @@ const COLLECTIONS = [
     'worker_logs',
     'social_posts',
     'daily_snapshots',
+    'customer_reviews',
+    'monthly_closings',
     'settings'
 ];
 
@@ -187,6 +189,13 @@ async function getSettings(defaults = {}) {
         smtpUser: '',
         smtpPass: '',
         resendApiKey: '',
+        commissionPerDelivered: 100,
+        vapiApiKey: '',
+        vapiAssistantId: '',
+        vapiPhoneNumberId: '',
+        twilioAccountSid: '',
+        twilioAuthToken: '',
+        twilioFromPhone: '',
         autoFollowUp: true,
         followUpDelayMinutes: 120,
         partner1Name: 'زينو بوزكري',

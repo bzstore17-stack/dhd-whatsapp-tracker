@@ -749,7 +749,7 @@ async function runAutoFollowUpCycle() {
 
 async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'الأدمن' }) {
     const isStaffOnly = sessionUser && (sessionUser.role === 'confirm_only' || sessionUser.role === 'tracking_only');
-    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers, workers, workerLogs, socialPosts] = await Promise.all([
+    const [shopifyOrders, inventory, stockMovements, expenses, capitalLogs, dhdSettlements, adCampaigns, blacklist, activityLogs, partnerLedger, productResearchList, suppliers, workers, workerLogs, socialPosts, customerReviews, monthlyClosings] = await Promise.all([
         db.list('shopify_orders'),
         db.list('inventory'),
         db.list('stock_movements'),
@@ -764,7 +764,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         db.list('suppliers'),
         db.list('workers'),
         db.list('worker_logs'),
-        db.list('social_posts')
+        db.list('social_posts'),
+        db.list('customer_reviews'),
+        db.list('monthly_closings')
     ]);
 
     const summary = computeFinancialSummary({
@@ -860,6 +862,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         smtpPort: appSettings.smtpPort || 465,
         smtpUser: isStaffOnly ? '' : (appSettings.smtpUser || ''),
         smtpConfigured: Boolean((process.env.SMTP_USER && process.env.SMTP_PASS) || (appSettings.smtpUser && appSettings.smtpPass) || process.env.RESEND_API_KEY || appSettings.resendApiKey),
+        commissionPerDelivered: appSettings.commissionPerDelivered ?? 100,
+        vapiConfigured: Boolean(process.env.VAPI_API_KEY || appSettings.vapiApiKey),
+        twilioConfigured: Boolean(process.env.TWILIO_ACCOUNT_SID || appSettings.twilioAccountSid),
         metaAdsConfigured: Boolean(metaAds.getMetaAdsToken(appSettings, config)),
         googleSheetWebhookUrl: isStaffOnly ? '' : (appSettings.googleSheetWebhookUrl || ''),
         googleSheetAutoSync: Boolean(appSettings.googleSheetAutoSync),
@@ -935,7 +940,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         suppliers: isStaffOnly ? [] : suppliers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
         workers: isStaffOnly ? [] : workers.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
         workerLogs: isStaffOnly ? [] : workerLogs.slice().sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0)),
-        socialPosts: isStaffOnly ? [] : socialPosts.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        socialPosts: isStaffOnly ? [] : socialPosts.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
+        customerReviews: isStaffOnly ? [] : customerReviews.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
+        monthlyClosings: isStaffOnly ? [] : monthlyClosings.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
     };
 }
 
@@ -1024,6 +1031,77 @@ const server = http.createServer(async (req, res) => {
             }
             return;
         }
+
+// 🛍️ #16 تحويل رسائل وتعليقات فيسبوك/إنستغرام إلى طلبيات أوتوماتيكياً
+async function tryCreateOrderFromMetaText(text, source = 'messenger_dm', senderId = '') {
+    const clean = String(text || '').trim();
+    const phoneMatch = clean.match(/(?:\+?213|0)[\s.-]*([567](?:[\s.-]*\d){8})/);
+    if (!phoneMatch) return null;
+    const phone = dhd.cleanLocalPhone(phoneMatch[0]);
+    if (!/^0[567]\d{8}$/.test(phone)) return null;
+
+    // تجنب التكرار إذا أرسل نفس الرقم خلال 15 دقيقة
+    const all = await db.list('shopify_orders');
+    const norm = db.normalizePhoneDigits(phone);
+    const dup = all.find((o) => db.normalizePhoneDigits(o.phone) === norm && (Date.now() - new Date(o.createdAt || 0).getTime()) < 15 * 60 * 1000);
+    if (dup) return dup;
+
+    let parsed = null;
+    const geminiKey = process.env.GEMINI_API_KEY || appSettings.geminiApiKey || config.gemini_api_key;
+    if (geminiKey) {
+        try {
+            const prompt = `استخرج بيانات الطلبية من رسالة الزبون الجزائرية التالية بصيغة JSON فقط:
+{"customerName":"","wilaya":"","commune":"","productName":"","qty":1,"note":""}
+الرسالة: "${clean}"`;
+            const aiRes = await axios.post(
+                `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+                { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json' } },
+                { headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' }, timeout: 10000 }
+            );
+            const raw = aiRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+            const m = raw.match(/\{[\s\S]*\}/);
+            if (m) parsed = JSON.parse(m[0]);
+        } catch (e) {}
+    }
+
+    const inv = await db.list('inventory');
+    const prodSearch = String(parsed?.productName || clean).toLowerCase();
+    const matchedProd = inv.find((p) => p.name && prodSearch.includes(p.name.toLowerCase())) || inv[0] || null;
+    const qty = Math.max(1, Number(parsed?.qty) || 1);
+    const { wilayaId, wilayaName, commune } = dhd.resolveWilayaAndCommune(parsed?.wilaya || clean, parsed?.commune || '', clean);
+    const totalAmount = matchedProd ? Math.round((Number(matchedProd.sellPrice) || 0) * qty) : 0;
+
+    const order = {
+        _id: db.genId('sh'),
+        shopifyOrderId: `meta_${Date.now()}`,
+        shopifyOrderName: `#META-${String(Date.now()).slice(-4)}`,
+        reference: `META-${String(Date.now()).slice(-5)}`,
+        customerName: String(parsed?.customerName || 'زبون فيسبوك/إنستغرام').trim(),
+        phone,
+        wilayaId,
+        wilaya: wilayaName,
+        commune: commune || wilayaName,
+        adresse: clean.slice(0, 120),
+        stopDesk: Boolean(appSettings.defaultStopDesk),
+        items: [{ name: matchedProd ? matchedProd.name : (parsed?.productName || 'طلبية من الصفحة'), qty, price: totalAmount }],
+        totalAmount,
+        confirmationStatus: 'confirmed',
+        confirmedBy: source === 'instagram_dm' ? 'إنستغرام (تلقائي)' : 'ماسنجر (تلقائي)',
+        confirmToken: crypto.randomBytes(10).toString('hex'),
+        source,
+        metaSenderId: String(senderId || ''),
+        note: String(parsed?.note || `طلبية واردة من ${source === 'instagram_dm' ? 'إنستغرام' : 'فيسبوك'}`).trim(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        history: [{ at: new Date().toISOString(), event: `إنشاء طلبية تلقائياً من ${source}: "${clean.slice(0, 60)}"` }]
+    };
+    await db.upsert('shopify_orders', order);
+    await logActivity('Meta Auto-Order', `طلبية تلقائية من ${source}`, `${order.customerName} (${order.phone})`);
+    await sendAdminAlert(
+        `🛍️ *طلبية جديدة تلقائية من ${source === 'instagram_dm' ? 'إنستغرام' : 'فيسبوك'}!*\n\n📦 الرقم: *${order.shopifyOrderName}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n🛍️ المنتج: *${order.items[0].name}*\n💰 المبلغ: *${totalAmount.toLocaleString()} دج*\n\n✅ دخلت مباشرة لقسم *الطلبيات المؤكدة* وجاهزة للإرسال لـ DHD.`
+    ).catch(() => {});
+    return order;
+}
 
 async function generateMetaCustomerReply(userText, isComment = false) {
     const cleanText = String(userText || '').trim();
@@ -1117,6 +1195,15 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                             for (const event of (entry.messaging || [])) {
                                 if (event.message && event.message.text && !event.message.is_echo && event.sender?.id && String(event.sender.id) !== pageId) {
                                     const senderId = event.sender.id;
+                                    const metaOrder = await tryCreateOrderFromMetaText(event.message.text, isIg ? 'instagram_dm' : 'messenger_dm', senderId);
+                                    if (metaOrder) {
+                                        const okTxt = `✅ تم تسجيل طلبيتك بنجاح في *${getStoreName()}* رقم *${metaOrder.shopifyOrderName}*!\n📍 الولاية: *${metaOrder.wilaya}*\n📞 الهاتف: *${metaOrder.phone}*\n\nراح نبعثوها للتوصيل عبر DHD Express قريباً، شكراً لثقتك بنا! 💚`;
+                                        await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                            recipient: { id: senderId },
+                                            message: { text: okTxt }
+                                        }, { timeout: 12000 }).catch(() => {});
+                                        continue;
+                                    }
                                     const ans = await generateMetaCustomerReply(event.message.text, false);
                                     if (ans.reply) {
                                         await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
@@ -1136,6 +1223,15 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                                 const msgTxt = val.message?.text || val.text || '';
                                 const senderId = val.sender?.id || val.from?.id;
                                 if (msgTxt && senderId && String(senderId) !== pageId && !val.message?.is_echo) {
+                                    const metaOrder = await tryCreateOrderFromMetaText(msgTxt, 'instagram_dm', senderId);
+                                    if (metaOrder) {
+                                        const okTxt = `✅ تم تسجيل طلبيتك بنجاح في *${getStoreName()}* رقم *${metaOrder.shopifyOrderName}*! شكراً لثقتك بنا 💚`;
+                                        await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
+                                            recipient: { id: senderId },
+                                            message: { text: okTxt }
+                                        }, { timeout: 12000 }).catch(() => {});
+                                        continue;
+                                    }
                                     const ans = await generateMetaCustomerReply(msgTxt, false);
                                     if (ans.reply) {
                                         await axios.post(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(pageToken)}`, {
@@ -1222,6 +1318,68 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
         if (pathname === '/qr') {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             return res.end(renderQrPage());
+        }
+
+        // 📍 #6 صفحة تأكيد الموقع الجغرافي للزبون (GPS Pin)
+        const pubGpsMatch = pathname.match(/^\/gps\/([a-f0-9]+)$/i);
+        if (pubGpsMatch && req.method === 'GET') {
+            const token = pubGpsMatch[1];
+            const shOrders = await db.list('shopify_orders');
+            const order = shOrders.find((o) => o.confirmToken === token);
+            res.writeHead(order ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' });
+            if (!order) return res.end('<html lang="ar" dir="rtl"><body style="font-family:sans-serif;background:#08101e;color:#f1f5f9;display:grid;place-items:center;min-height:100vh"><h2>❌ الرابط غير صالح</h2></body></html>');
+            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>تحديد موقعك للتوصيل — ${getStoreName()}</title><style>body{font-family:system-ui,Tahoma,sans-serif;background:#08101e;color:#f1f5f9;margin:0;min-height:100vh;display:grid;place-items:center;padding:18px}.card{background:#0f172a;border:1px solid #1e293b;border-radius:18px;max-width:440px;width:100%;padding:24px;text-align:center}.btn{width:100%;background:linear-gradient(135deg,#38bdf8,#0284c7);color:#fff;border:none;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;margin-top:10px}.inp{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #334155;background:#111c33;color:#fff;margin-top:10px;font-size:14px}.ok{background:rgba(34,197,94,.16);border:1px solid #22c55e;border-radius:12px;padding:14px;color:#86efac;margin-top:14px}</style></head><body><div class="card"><h2>📍 تحديد موقع التسليم — ${getStoreName()}</h2><p style="color:#94a3b8;font-size:14px">مرحباً <b>${order.customerName}</b>! لتوصيل طلبيتك بسرعة بدون أخطاء، أرسل موقعك الجغرافي (GPS) أو اكتب أقرب معلم لعنوانك:</p><input id="landmark" class="inp" placeholder="أقرب معلم (مثال: أمام مسجد النور / حي 500 مسكن)" value="${String(order.landmark || '').replace(/"/g, '&quot;')}"><button id="gpsBtn" class="btn" onclick="sendGps()">📍 إرسال موقعي الحالي (GPS)</button><div id="resBox"></div></div><script>async function sendGps(){const btn=document.getElementById('gpsBtn');const box=document.getElementById('resBox');const landmark=document.getElementById('landmark').value.trim();btn.disabled=true;btn.textContent='⏳ جاري تحديد الموقع...';const postIt=async(lat,lng)=>{const r=await fetch('/api/public/gps/${token}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat,lng,landmark})});const d=await r.json();if(d.ok){box.innerHTML='<div class="ok">✅ تم حفظ موقعك بنجاح! شكراً لك 💚</div>';btn.style.display='none';}else{btn.disabled=false;btn.textContent='📍 إرسال موقعي الحالي (GPS)';box.innerHTML='<p style="color:#fca5a5">تعذر الحفظ</p>';}};if(navigator.geolocation){navigator.geolocation.getCurrentPosition(p=>postIt(p.coords.latitude,p.coords.longitude),()=>postIt(null,null),{timeout:8000});}else{postIt(null,null);}}</script></body></html>`);
+        }
+
+        const pubGpsPost = pathname.match(/^\/api\/public\/gps\/([a-f0-9]+)$/i);
+        if (pubGpsPost && req.method === 'POST') {
+            const token = pubGpsPost[1];
+            const shOrders = await db.list('shopify_orders');
+            const order = shOrders.find((o) => o.confirmToken === token);
+            if (!order) return sendJson(res, 404, { error: 'الطلبية غير موجودة' });
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            if (b.lat && b.lng) {
+                order.gpsLat = Number(b.lat);
+                order.gpsLng = Number(b.lng);
+                order.gpsMapsLink = `https://www.google.com/maps?q=${order.gpsLat},${order.gpsLng}`;
+            }
+            if (b.landmark) order.landmark = String(b.landmark).trim();
+            order.gpsConfirmedAt = new Date().toISOString();
+            order.history = [...(order.history || []), { at: order.gpsConfirmedAt, event: `حدد الزبون موقعه (GPS${order.landmark ? `: ${order.landmark}` : ''})` }];
+            await db.upsert('shopify_orders', order);
+            await sendAdminAlert(`📍 *الزبون حدد موقعه الجغرافي (GPS)!*\n👤 *${order.customerName}* (${order.phone})\n🗺️ ${order.gpsMapsLink || 'معلم: ' + (order.landmark || '-')}`).catch(() => {});
+            return sendJson(res, 200, { ok: true, mapsLink: order.gpsMapsLink || '' });
+        }
+
+        // 📞 #24 Webhook مكالمة Twilio الصوتية الآلية (الضغط على 1 للتأكيد)
+        const twilioHookMatch = pathname.match(/^\/api\/webhooks\/twilio-voice\/([^/]+)$/);
+        if (twilioHookMatch && req.method === 'POST') {
+            const id = decodeURIComponent(twilioHookMatch[1]);
+            const raw = await readRawBody(req);
+            const params = new URLSearchParams(raw.toString('utf8'));
+            const digits = params.get('Digits');
+            const order = await db.get('shopify_orders', id);
+            res.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8' });
+            if (digits === '1' && order) {
+                order.confirmationStatus = 'confirmed';
+                order.confirmedBy = 'مكالمة AI الصوتية (1)';
+                order.updatedAt = new Date().toISOString();
+                order.history = [...(order.history || []), { at: order.updatedAt, event: 'أكد الزبون الطلبية بالضغط على 1 في المكالمة الآلية' }];
+                await db.upsert('shopify_orders', order);
+                await sendAdminAlert(`📞✅ *تأكيد طلبية عبر المكالمة الصوتية الآلية!*\n👤 ${order.customerName} (${order.phone}) — ${order.shopifyOrderName || order.reference}`).catch(() => {});
+                return res.end('<?xml version="1.0" encoding="UTF-8"?><Response><Say language="ar-XA">شكراً لك، تم تأكيد طلبيتك بنجاح في متجر بي زد ستور.</Say></Response>');
+            }
+            if (digits === '2' && order) {
+                order.confirmationStatus = 'cancelled';
+                order.updatedAt = new Date().toISOString();
+                order.history = [...(order.history || []), { at: order.updatedAt, event: 'ألغى الزبون الطلبية عبر المكالمة الآلية' }];
+                await db.upsert('shopify_orders', order);
+                return res.end('<?xml version="1.0" encoding="UTF-8"?><Response><Say language="ar-XA">تم إلغاء الطلبية، شكراً لك.</Say></Response>');
+            }
+            const prodTxt = (order?.items || []).map((i) => i.name).join(' ') || 'منتج';
+            const gatherUrl = `${getPublicBaseUrl()}/api/webhooks/twilio-voice/${encodeURIComponent(id)}`;
+            return res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Gather numDigits="1" action="${gatherUrl}" method="POST"><Say language="ar-XA">مرحباً ${order?.customerName || ''}، معك متجر بي زد ستور لتأكيد طلبيتك ${prodTxt} إلى ولاية ${order?.wilaya || ''} بمبلغ ${Math.round(Number(order?.totalAmount) || 0)} دينار. لتأكيد الطلبية اضغط رقم واحد، وللإلغاء اضغط رقم اثنان.</Say></Gather></Response>`);
         }
 
         // ✅ صفحة تأكيد الطلبية للزبون بالزر الأخضر (عامة بدون تسجيل دخول)
@@ -2031,6 +2189,13 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             if (b.smtpUser !== undefined) patch.smtpUser = String(b.smtpUser || '').trim();
             if (b.smtpPass !== undefined && String(b.smtpPass).trim()) patch.smtpPass = String(b.smtpPass).trim();
             if (b.resendApiKey !== undefined && String(b.resendApiKey).trim()) patch.resendApiKey = String(b.resendApiKey).trim();
+            if (b.commissionPerDelivered !== undefined) patch.commissionPerDelivered = Math.max(0, Number(b.commissionPerDelivered) || 0);
+            if (b.vapiApiKey !== undefined && String(b.vapiApiKey).trim()) patch.vapiApiKey = String(b.vapiApiKey).trim();
+            if (b.vapiAssistantId !== undefined) patch.vapiAssistantId = String(b.vapiAssistantId || '').trim();
+            if (b.vapiPhoneNumberId !== undefined) patch.vapiPhoneNumberId = String(b.vapiPhoneNumberId || '').trim();
+            if (b.twilioAccountSid !== undefined && String(b.twilioAccountSid).trim()) patch.twilioAccountSid = String(b.twilioAccountSid).trim();
+            if (b.twilioAuthToken !== undefined && String(b.twilioAuthToken).trim()) patch.twilioAuthToken = String(b.twilioAuthToken).trim();
+            if (b.twilioFromPhone !== undefined) patch.twilioFromPhone = String(b.twilioFromPhone || '').trim();
             appSettings = await db.saveSettings(patch);
             if (patch.telegramBotToken) {
                 await telegramBot.initTelegramWebhook(patch.telegramBotToken, getPublicBaseUrl());
@@ -2414,7 +2579,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             return sendJson(res, 200, { ok: true, removed, message: `🧹 تم حذف ${removed} طلبية تجريبية بنجاح` });
         }
 
-        // 🏭 إدارة ديون وفواتير الموردين (Fournisseurs)
+        // 🏭 إدارة ديون وفواتير الموردين (#11 ربط تلقائي بالمخزون)
         if (pathname === '/api/suppliers' && req.method === 'POST') {
             const actor = getActorName(req, sessionUser);
             const raw = await readRawBody(req);
@@ -2423,6 +2588,8 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 _id: db.genId('sup'),
                 name: String(b.name || '').trim() || 'مورد',
                 productName: String(b.productName || '').trim(),
+                productId: String(b.productId || '').trim(),
+                qty: Math.max(0, parseInt(b.qty, 10) || 0),
                 totalAmount: Math.max(0, Number(b.totalAmount) || 0),
                 paidAmount: Math.max(0, Number(b.paidAmount) || 0),
                 note: String(b.note || '').trim(),
@@ -2431,8 +2598,38 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             };
             if (!doc.totalAmount) return sendJson(res, 400, { error: 'المبلغ الإجمالي مطلوب' });
             await db.upsert('suppliers', doc);
-            await logActivity(actor, 'إضافة فاتورة مورد', `${doc.name}: ${doc.totalAmount} دج`);
-            return sendJson(res, 200, { ok: true, supplier: doc });
+
+            // ربط مباشر بالمخزون إذا تم اختيار منتج وكمية
+            let stockUpdatedMsg = '';
+            if (doc.productId && doc.qty > 0) {
+                const prod = await db.get('inventory', doc.productId);
+                if (prod) {
+                    const oldQty = Number(prod.quantity) || 0;
+                    const oldCost = Number(prod.costPrice) || 0;
+                    const newUnitCost = Math.round(doc.totalAmount / doc.qty);
+                    prod.quantity = oldQty + doc.qty;
+                    if (newUnitCost > 0) {
+                        prod.costPrice = oldQty > 0 && oldCost > 0
+                            ? Math.round(((oldQty * oldCost) + doc.totalAmount) / prod.quantity)
+                            : newUnitCost;
+                    }
+                    prod.updatedAt = new Date().toISOString();
+                    await db.upsert('inventory', prod);
+                    await db.upsert('stock_movements', {
+                        _id: db.genId('mov'),
+                        productId: prod._id,
+                        productName: prod.name,
+                        type: 'in',
+                        qty: doc.qty,
+                        orderRef: doc._id,
+                        note: `شراء من المورد ${doc.name} (${doc.totalAmount.toLocaleString()} دج)`,
+                        date: new Date().toISOString()
+                    });
+                    stockUpdatedMsg = ` + زيادة ${doc.qty} قطعة في مخزون ${prod.name}`;
+                }
+            }
+            await logActivity(actor, 'إضافة فاتورة مورد', `${doc.name}: ${doc.totalAmount} دج${stockUpdatedMsg}`);
+            return sendJson(res, 200, { ok: true, supplier: doc, stockUpdated: Boolean(stockUpdatedMsg) });
         }
         const supPayMatch = pathname.match(/^\/api\/suppliers\/([^/]+)\/pay$/);
         if (supPayMatch && req.method === 'POST') {
@@ -2537,6 +2734,162 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
         const socDelMatch = pathname.match(/^\/api\/social\/posts\/([^/]+)$/);
         if (socDelMatch && req.method === 'DELETE') {
             await db.remove('social_posts', decodeURIComponent(socDelMatch[1]));
+            return sendJson(res, 200, { ok: true });
+        }
+
+        // 📍 #6 إرسال رابط تحديد الموقع الجغرافي (GPS) للزبون في الواتساب
+        const reqGpsMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)\/request-gps$/);
+        if (reqGpsMatch && req.method === 'POST') {
+            const ord = await db.get('shopify_orders', decodeURIComponent(reqGpsMatch[1]));
+            if (!ord) return sendJson(res, 404, { error: 'الطلبية غير موجودة' });
+            if (!isConnected) return sendJson(res, 400, { error: 'الواتساب غير متصل حالياً' });
+            const token = ord.confirmToken || crypto.randomBytes(10).toString('hex');
+            if (!ord.confirmToken) {
+                ord.confirmToken = token;
+                await db.upsert('shopify_orders', ord);
+            }
+            const waId = formatWhatsAppNumber(ord.phone);
+            if (!waId) return sendJson(res, 400, { error: 'رقم هاتف الزبون غير صالح للواتساب' });
+            const gpsUrl = `${getPublicBaseUrl()}/gps/${token}`;
+            await sendWhatsAppMessage(
+                waId,
+                `مرحباً ${getHonorific(ord.customerName)} *${ord.customerName}* 👋\n\n📍 لتسريع توصيل طلبيتك رقم *${ord.shopifyOrderName || ord.reference}* في ولاية *${ord.wilaya}*، اضغط على الرابط التالي لتحديد موقعك (GPS) أو كتابة أقرب معلم للموزع:\n👉 ${gpsUrl}\n\nشكراً لك 💚`
+            );
+            ord.history = [...(ord.history || []), { at: new Date().toISOString(), event: 'تم إرسال رابط تحديد الموقع (GPS) للزبون' }];
+            await db.upsert('shopify_orders', ord);
+            return sendJson(res, 200, { ok: true, message: `📍 تم إرسال رابط GPS للزبون ${ord.customerName}` });
+        }
+
+        // 📞 #24 مكالمة ذكاء اصطناعي صوتية لتأكيد الطلبية (Vapi.ai أو Twilio)
+        const aiCallMatch = pathname.match(/^\/api\/shopify-orders\/([^/]+)\/ai-call$/);
+        if (aiCallMatch && req.method === 'POST') {
+            const ord = await db.get('shopify_orders', decodeURIComponent(aiCallMatch[1]));
+            if (!ord) return sendJson(res, 404, { error: 'الطلبية غير موجودة' });
+            let e164 = dhd.cleanLocalPhone(ord.phone);
+            if (/^0[567]\d{8}$/.test(e164)) e164 = `+213${e164.slice(1)}`;
+            else if (!e164.startsWith('+')) return sendJson(res, 400, { error: 'رقم الهاتف غير صالح للمكالمة' });
+
+            const vapiKey = process.env.VAPI_API_KEY || appSettings.vapiApiKey;
+            const vapiAssistant = process.env.VAPI_ASSISTANT_ID || appSettings.vapiAssistantId;
+            const vapiPhoneId = process.env.VAPI_PHONE_NUMBER_ID || appSettings.vapiPhoneNumberId;
+            if (vapiKey && vapiAssistant && vapiPhoneId) {
+                try {
+                    const vr = await axios.post('https://api.vapi.ai/call/phone', {
+                        assistantId: vapiAssistant,
+                        phoneNumberId: vapiPhoneId,
+                        customer: { number: e164, name: ord.customerName },
+                        assistantOverrides: {
+                            firstMessage: `السلام عليكم ${getHonorific(ord.customerName)} ${ord.customerName}، معك متجر ${getStoreName()} لتأكيد طلبيتك إلى ولاية ${ord.wilaya} بمبلغ ${Math.round(Number(ord.totalAmount) || 0)} دينار. هل نأكدولك الطلبية؟`
+                        }
+                    }, { headers: { Authorization: `Bearer ${vapiKey}`, 'Content-Type': 'application/json' }, timeout: 15000 });
+                    ord.history = [...(ord.history || []), { at: new Date().toISOString(), event: `مكالمة AI صوتية عبر Vapi (${vr.data?.id || 'initiated'})` }];
+                    await db.upsert('shopify_orders', ord);
+                    return sendJson(res, 200, { ok: true, provider: 'vapi', message: `📞 تم إطلاق مكالمة AI للزبون ${ord.customerName} (${e164})` });
+                } catch (ve) {
+                    return sendJson(res, 400, { error: ve.response?.data?.message || ve.message });
+                }
+            }
+
+            const twSid = process.env.TWILIO_ACCOUNT_SID || appSettings.twilioAccountSid;
+            const twTok = process.env.TWILIO_AUTH_TOKEN || appSettings.twilioAuthToken;
+            const twFrom = process.env.TWILIO_FROM_PHONE || appSettings.twilioFromPhone;
+            if (twSid && twTok && twFrom) {
+                try {
+                    const authHdr = Buffer.from(`${twSid}:${twTok}`).toString('base64');
+                    const voiceUrl = `${getPublicBaseUrl()}/api/webhooks/twilio-voice/${encodeURIComponent(ord._id)}`;
+                    const form = new URLSearchParams({ To: e164, From: twFrom, Url: voiceUrl });
+                    await axios.post(`https://api.twilio.com/2010-04-01/Accounts/${twSid}/Calls.json`, form.toString(), {
+                        headers: { Authorization: `Basic ${authHdr}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+                        timeout: 15000
+                    });
+                    ord.history = [...(ord.history || []), { at: new Date().toISOString(), event: 'مكالمة تأكيد صوتية آلية عبر Twilio' }];
+                    await db.upsert('shopify_orders', ord);
+                    return sendJson(res, 200, { ok: true, provider: 'twilio', message: `📞 جاري الاتصال بـ ${ord.customerName} (${e164}) عبر Twilio` });
+                } catch (te) {
+                    return sendJson(res, 400, { error: te.response?.data?.message || te.message });
+                }
+            }
+            return sendJson(res, 400, { error: 'أضف مفاتيح Vapi.ai أو Twilio Voice في الإعدادات لتفعيل المكالمات الصوتية الآلية' });
+        }
+
+        // 🤝 #8 تصفية الشهر الآلية بين الشريكين + PDF
+        if (pathname === '/api/finance/monthly-closing' && req.method === 'POST') {
+            const actor = getActorName(req, sessionUser);
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const month = String(b.month || getAlgiersDateStr(new Date()).slice(0, 7)).trim();
+            const payload = await buildDashboardPayload(sessionUser);
+            const s = payload.summary;
+            const pSum = payload.partnerLedgerSummary;
+            const doc = {
+                _id: db.genId('cls'),
+                month,
+                netProfit: Math.round(s.profit.net || 0),
+                deliveredRevenue: Math.round(s.revenue.delivered || 0),
+                operatingExpenses: Math.round(s.costs.operatingExpenses || 0),
+                cashboxBalance: Math.round(s.cashbox.balance || 0),
+                partner1Name: s.partners.partner1.name,
+                partner1Share: s.partners.partner1.share,
+                partner1Remaining: Math.round(s.partners.partner1.remaining || 0),
+                partner2Name: s.partners.partner2.name,
+                partner2Share: s.partners.partner2.share,
+                partner2Remaining: Math.round(s.partners.partner2.remaining || 0),
+                telegramBalanceSummary: pSum?.balanceSummary || '',
+                closedBy: actor,
+                createdAt: new Date().toISOString()
+            };
+            await db.upsert('monthly_closings', doc);
+            await logActivity(actor, `اعتماد وإقفال شهر ${month}`, `صافي الربح: ${doc.netProfit.toLocaleString()} دج`);
+            return sendJson(res, 200, { ok: true, closing: doc, message: `✅ تم اعتماد وإقفال حسابات شهر ${month}` });
+        }
+
+        if (pathname === '/api/print/monthly-closing' && req.method === 'GET') {
+            const id = urlObj.searchParams.get('id') || '';
+            let doc = id ? await db.get('monthly_closings', id) : null;
+            if (!doc) {
+                const payload = await buildDashboardPayload(sessionUser);
+                const s = payload.summary;
+                doc = {
+                    month: getAlgiersDateStr(new Date()).slice(0, 7),
+                    netProfit: Math.round(s.profit.net || 0),
+                    deliveredRevenue: Math.round(s.revenue.delivered || 0),
+                    operatingExpenses: Math.round(s.costs.operatingExpenses || 0),
+                    cashboxBalance: Math.round(s.cashbox.balance || 0),
+                    partner1Name: s.partners.partner1.name,
+                    partner1Share: s.partners.partner1.share,
+                    partner1Remaining: Math.round(s.partners.partner1.remaining || 0),
+                    partner2Name: s.partners.partner2.name,
+                    partner2Share: s.partners.partner2.share,
+                    partner2Remaining: Math.round(s.partners.partner2.remaining || 0),
+                    telegramBalanceSummary: payload.partnerLedgerSummary?.balanceSummary || '',
+                    closedBy: 'معاينة حالية',
+                    createdAt: new Date().toISOString()
+                };
+            }
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>تصفية شهر ${doc.month} — ${getStoreName()}</title><style>body{font-family:Tahoma,sans-serif;padding:24px;color:#0f172a;max-width:780px;margin:auto}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #cbd5e1;padding:10px;text-align:right}th{background:#f1f5f9}.signs{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:28px}.sbox{border:1px dashed #64748b;padding:16px;text-align:center;min-height:70px;border-radius:8px}@media print{.no-print{display:none}}</style></head><body><div style="display:flex;justify-content:space-between;align-items:center"><h2>🤝 كشف التصفية الشهرية بين الشريكين — ${getStoreName()}</h2><button class="no-print" onclick="window.print()" style="padding:8px 16px;cursor:pointer">🖨️ طباعة / PDF</button></div><p><b>الشهر:</b> ${doc.month} • <b>اعتمدها:</b> ${doc.closedBy}</p><table><tr><th>البند</th><th>المبلغ</th></tr><tr><td>إجمالي المبيعات المسلمة</td><td>${Number(doc.deliveredRevenue).toLocaleString()} دج</td></tr><tr><td>المصاريف التشغيلية (شاملة تيليجرام والأجور)</td><td>${Number(doc.operatingExpenses).toLocaleString()} دج</td></tr><tr><td><b>صافي الربح النهائي</b></td><td><b>${Number(doc.netProfit).toLocaleString()} دج</b></td></tr><tr><td>رصيد الصندوق</td><td>${Number(doc.cashboxBalance).toLocaleString()} دج</td></tr><tr><td>صافي مستحقات <b>${doc.partner1Name}</b> (${doc.partner1Share}%)</td><td><b>${Number(doc.partner1Remaining).toLocaleString()} دج</b></td></tr><tr><td>صافي مستحقات <b>${doc.partner2Name}</b> (${doc.partner2Share}%)</td><td><b>${Number(doc.partner2Remaining).toLocaleString()} دج</b></td></tr><tr><td>ميزان شراكة عمل (تيليجرام)</td><td>${doc.telegramBalanceSummary || '-'}</td></tr></table><div class="signs"><div class="sbox">إمضاء: ${doc.partner1Name}</div><div class="sbox">إمضاء: ${doc.partner2Name}</div></div></body></html>`);
+        }
+
+        // ⭐ #17 آراء وتقييمات الزبائن
+        if (pathname === '/api/reviews' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            const b = JSON.parse(raw.toString('utf8') || '{}');
+            const rev = {
+                _id: db.genId('rev'),
+                customerName: String(b.customerName || 'زبون').trim(),
+                phone: String(b.phone || '').trim(),
+                rating: Math.min(5, Math.max(1, Number(b.rating) || 5)),
+                comment: String(b.comment || '').trim(),
+                tracking: String(b.tracking || '').trim(),
+                createdAt: new Date().toISOString()
+            };
+            if (!rev.comment) return sendJson(res, 400, { error: 'نص التقييم مطلوب' });
+            await db.upsert('customer_reviews', rev);
+            return sendJson(res, 200, { ok: true, review: rev });
+        }
+        const revDelMatch = pathname.match(/^\/api\/reviews\/([^/]+)$/);
+        if (revDelMatch && req.method === 'DELETE') {
+            await db.remove('customer_reviews', decodeURIComponent(revDelMatch[1]));
             return sendJson(res, 200, { ok: true });
         }
 
@@ -3336,6 +3689,41 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                 }
 
                 if (msg.key.fromMe) continue;
+
+                // ⭐ #17 التقاط تقييم وآراء الزبون بعد تسليم الطلبية
+                if (senderNorm && (rawText.trim() || msg.message?.imageMessage)) {
+                    const deliveredMatch = cachedOrders.find((o) => {
+                        const ns = dhd.normalizeDhdStatus(o);
+                        const p = o.phone || o.phone_2 || o.telephone || '';
+                        return ns.isDelivered && p && db.normalizePhoneDigits(p) === senderNorm && db.hasSentOrder(ns.tracking, 'REVIEW');
+                    });
+                    const isReviewLike = Boolean(msg.message?.imageMessage) || /ممتاز|روعة|روعه|مليح|هايل|يعطيكم\s*الصحة|شكراً|شكرا|بارك|ثقة|ننصح|تقييم|⭐|🌟|5\/5|10\/10|top|super|merci|parfait/i.test(rawText);
+                    if (deliveredMatch && isReviewLike) {
+                        const ns = dhd.normalizeDhdStatus(deliveredMatch);
+                        const existingRevs = await db.list('customer_reviews');
+                        const already = existingRevs.some((r) => r.tracking === ns.tracking && (Date.now() - new Date(r.createdAt).getTime()) < 24 * 3600 * 1000);
+                        if (!already) {
+                            let imgDataUrl = '';
+                            if (msg.message?.imageMessage) {
+                                try {
+                                    const buf = await downloadMediaMessage(msg, 'buffer', {});
+                                    imgDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
+                                } catch (e) {}
+                            }
+                            await db.upsert('customer_reviews', {
+                                _id: db.genId('rev'),
+                                customerName: ns.name,
+                                phone: ns.phone,
+                                tracking: ns.tracking,
+                                rating: 5,
+                                comment: rawText.trim() || 'تقييم بالصورة من الزبون ⭐',
+                                imageDataUrl: imgDataUrl,
+                                createdAt: new Date().toISOString()
+                            });
+                            await sendAdminAlert(`⭐ *وصل تقييم جديد 5 نجوم من الزبون!*\n👤 *${ns.name}* (${ns.tracking})\n💬 "${rawText.trim() || 'أرسل صورة للمنتج'}"`).catch(() => {});
+                        }
+                    }
+                }
 
                 // ===== ✅ رد الزبون على تأكيد طلبية Shopify =====
                 if (rawText.trim()) {
