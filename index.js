@@ -2929,13 +2929,12 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             const limit = b.scope === 'all' ? 500 : (Number(b.limit) || 10);
             const orders = await dhd.fetchAllDhdOrders(dhdConfig, 5);
             const active = orders
-                .map(o => ({ raw: o, n: dhd.normalizeOrder(o) }))
+                .map(o => ({ raw: o, n: dhd.normalizeDhdStatus(o) }))
                 .filter(x => x.n.phone && !x.n.isDelivered && !x.n.isReturn && !x.n.isCancelled);
-            // أولوية للطلبيات في prete_a_expedier ثم باقي الطلبيات الجارية
+            // أولوية للطلبيات في حالة "إلى الولاية" (to_wilaya) ثم المكتب ثم الباقي
             active.sort((a, b2) => {
-                const aReady = a.n.key === 'prete_a_expedier' ? 0 : 1;
-                const bReady = b2.n.key === 'prete_a_expedier' ? 0 : 1;
-                return aReady - bReady;
+                const rank = (k) => k === 'to_wilaya' ? 0 : (k === 'at_hub' ? 1 : 2);
+                return rank(a.n.key) - rank(b2.n.key);
             });
 
             const today = getAlgiersDateStr();
