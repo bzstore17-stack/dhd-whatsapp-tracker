@@ -3481,3 +3481,20 @@ async function markReturnResellDone(returnTracking, candidateId, btn) {
     if (btn) btn.disabled = false;
   }
 }
+
+async function sendSaturdayApologyNow(btn) {
+  if (!confirm('إرسال رسالة اعتذار عن التأخر في استلام الطلبيات (والاستلام يوم السبت إن شاء الله) لأول 10 طلبيات DHD؟')) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/dhd/saturday-apology', {
+      method: 'POST',
+      body: JSON.stringify({ limit: 10 })
+    });
+    toast(res.message || '✅ تم الإرسال بنجاح');
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}

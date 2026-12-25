@@ -368,7 +368,10 @@
         <div class="panel">
           <div class="panel-header">
             <h3>🚚 كل طلبيات DHD Express (<span id="dhdCount">0</span>)</h3>
-            <input id="dhdSearch" type="search" class="input search-input" style="max-width:320px" placeholder="🔍 بحث بالتتبع، الاسم، الهاتف، الولاية...">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button type="button" class="btn btn-amber btn-sm" onclick="sendSaturdayApologyNow(this)">📢 اعتذار التأخر وموعد السبت (10 طلبيات)</button>
+              <input id="dhdSearch" type="search" class="input search-input" style="max-width:320px" placeholder="🔍 بحث بالتتبع، الاسم، الهاتف، الولاية...">
+            </div>
           </div>
           <div id="dhdFilterChips" class="chip-group">
             <button class="chip active" data-dhd-filter="in_delivery">🚗 التوصيلات الجارية فقط</button>

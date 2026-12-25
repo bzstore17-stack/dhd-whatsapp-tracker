@@ -2921,6 +2921,65 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>تصفية شهر ${doc.month} — ${getStoreName()}</title><style>body{font-family:Tahoma,sans-serif;padding:24px;color:#0f172a;max-width:780px;margin:auto}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #cbd5e1;padding:10px;text-align:right}th{background:#f1f5f9}.signs{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:28px}.sbox{border:1px dashed #64748b;padding:16px;text-align:center;min-height:70px;border-radius:8px}@media print{.no-print{display:none}}</style></head><body><div style="display:flex;justify-content:space-between;align-items:center"><h2>🤝 كشف التصفية الشهرية بين الشريكين — ${getStoreName()}</h2><button class="no-print" onclick="window.print()" style="padding:8px 16px;cursor:pointer">🖨️ طباعة / PDF</button></div><p><b>الشهر:</b> ${doc.month} • <b>اعتمدها:</b> ${doc.closedBy}</p><table><tr><th>البند</th><th>المبلغ</th></tr><tr><td>إجمالي المبيعات المسلمة</td><td>${Number(doc.deliveredRevenue).toLocaleString()} دج</td></tr><tr><td>المصاريف التشغيلية (شاملة تيليجرام والأجور)</td><td>${Number(doc.operatingExpenses).toLocaleString()} دج</td></tr><tr><td><b>صافي الربح النهائي</b></td><td><b>${Number(doc.netProfit).toLocaleString()} دج</b></td></tr><tr><td>رصيد الصندوق</td><td>${Number(doc.cashboxBalance).toLocaleString()} دج</td></tr><tr><td>صافي مستحقات <b>${doc.partner1Name}</b> (${doc.partner1Share}%)</td><td><b>${Number(doc.partner1Remaining).toLocaleString()} دج</b></td></tr><tr><td>صافي مستحقات <b>${doc.partner2Name}</b> (${doc.partner2Share}%)</td><td><b>${Number(doc.partner2Remaining).toLocaleString()} دج</b></td></tr><tr><td>ميزان شراكة عمل (تيليجرام)</td><td>${doc.telegramBalanceSummary || '-'}</td></tr></table><div class="signs"><div class="sbox">إمضاء: ${doc.partner1Name}</div><div class="sbox">إمضاء: ${doc.partner2Name}</div></div></body></html>`);
         }
 
+        // 📢 إرسال رسالة اعتذار التأخر وموعد الاستلام يوم السبت لطلبيات DHD
+        if (pathname === '/api/dhd/saturday-apology' && req.method === 'POST') {
+            const raw = await readRawBody(req);
+            let b = {};
+            try { b = JSON.parse(raw.toString('utf8') || '{}'); } catch (_) {}
+            const limit = b.scope === 'all' ? 500 : (Number(b.limit) || 10);
+            const orders = await dhd.fetchAllDhdOrders(dhdConfig, 5);
+            const active = orders
+                .map(o => ({ raw: o, n: dhd.normalizeOrder(o) }))
+                .filter(x => x.n.phone && !x.n.isDelivered && !x.n.isReturn && !x.n.isCancelled);
+            // أولوية للطلبيات في prete_a_expedier ثم باقي الطلبيات الجارية
+            active.sort((a, b2) => {
+                const aReady = a.n.key === 'prete_a_expedier' ? 0 : 1;
+                const bReady = b2.n.key === 'prete_a_expedier' ? 0 : 1;
+                return aReady - bReady;
+            });
+
+            const today = getAlgiersDateStr();
+            const sentKey = `SATURDAY_APOLOGY_${today}`;
+            const seenPhones = new Set();
+            let sentCount = 0;
+            const details = [];
+
+            for (const item of active) {
+                if (sentCount >= limit && b.scope !== 'all') break;
+                const n = item.n;
+                const phoneDigits = db.normalizePhoneDigits(n.phone);
+                if (!phoneDigits || seenPhones.has(phoneDigits)) continue;
+                if (db.hasSentOrder(n.tracking, sentKey)) continue;
+                seenPhones.add(phoneDigits);
+
+                const honor = getHonorific(n.name);
+                const waText =
+`مرحباً ${honor} ${n.name} 👋
+
+نعتذر منك كثيراً عن التأخر البسيط في استلام طلبيتك رقم *${n.tracking}* من متجر *${getStoreName()}* 🙏
+
+📦 نؤكد لك أن الاستلام سيكون يوم *السبت إن شاء الله*.
+نشكرك على صبرك وثقتك بنا، ونتمنى لك يوماً سعيداً 💚`;
+                const smsText = `${getStoreName()}: مرحباً ${honor} ${n.name}، نعتذر عن التأخر في طلبيتك ${n.tracking}، والاستلام سيكون يوم السبت إن شاء الله. شكراً لتفهمك.`;
+
+                const resSend = await notifyCustomerBoth(n.phone, waText, smsText);
+                await db.markSentOrder(n.tracking, sentKey);
+                if (resSend.waOk || resSend.smsOk) sentCount++;
+                details.push({ tracking: n.tracking, name: n.name, phone: n.phone, waOk: !!resSend.waOk, smsOk: !!resSend.smsOk });
+            }
+
+            await logActivity(getRequestActor(sessionUser), 'إرسال اعتذار التأخر وموعد السبت (DHD)', `تم إرسال ${sentCount} رسالة`);
+            return sendJson(res, 200, {
+                ok: true,
+                sentCount,
+                totalActive: active.length,
+                details,
+                message: sentCount > 0
+                    ? `✅ تم إرسال رسالة الاعتذار وموعد السبت لـ ${sentCount} زبون في DHD`
+                    : 'ℹ️ لا توجد طلبيات جديدة للإرسال أو تم إرسالها مسبقاً اليوم'
+            });
+        }
+
         // ⭐ #17 آراء وتقييمات الزبائن
         if (pathname === '/api/reviews' && req.method === 'POST') {
             const raw = await readRawBody(req);
@@ -4132,8 +4191,10 @@ async function checkAndNotifyOrders() {
         const officeAddress = deskInfo.hub_location_adresse || deskLookup?.officeAddress || `مكتب DHD Express بـ ${city}`;
         const officePhone = deskInfo.hub_location_phone || deskLookup?.officePhone || driverPhone;
         const officeMapsLink = deskInfo.hub_location_map || deskLookup?.officeMap || `https://www.google.com/maps/search/DHD+Express+${encodeURIComponent(n.wilayaName + ' ' + city)}`;
-        const driverPhoneLine = (driverName || driverPhone) ? `👤 الموزع: *${driverName || 'المندوب'}*${driverPhone ? `\n📞 هاتف الموزع: *${driverPhone}*` : ''}\n` : '';
-        const officePhoneLine = officePhone ? `📞 هاتف المكتب (${officeName}): *${officePhone}*\n` : '';
+        const officePhoneLine = officePhone ? `🏢 *هاتف مكتب التوصيل (${officeName}):* *${officePhone}*\n` : '';
+        const driverPhoneLine = (driverName || driverPhone)
+            ? `🚚 *بريد التوصيل مع الموزع:*\n👤 *اسم الموزع:* *${driverName || 'المندوب'}*${driverPhone ? `\n📞 *رقم هاتف الموزع:* *${driverPhone}*` : ''}\n`
+            : '';
 
         console.log(`🔎 [${trackingCode}] status="${n.rawStatus}" (${n.key}) | stopDesk=${n.isStopDesk} | phone=${customerPhone} | delivered=${n.isDelivered}`);
 
@@ -4252,7 +4313,7 @@ ${driverPhoneLine}📍 الولاية/العنوان: ${n.wilayaName} — ${city
 🗺️ موقع المكتب على الخريطة (Google Maps):
 ${officeMapsLink}
 
-${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} دج
+${officePhoneLine}${driverPhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
 يرجى التوجه إلى المكتب الموضح أعلاه لاستلام طلبيتك.
 شكراً لك ${honor} لثقتك بنا 💚`;
@@ -4307,7 +4368,7 @@ ${officePhoneLine}💰 المبلغ المستحق: ${price.toLocaleString()} د
 
 🚗 طلبيتك رقم *${trackingCode}* وصلت وهي الآن في *التوصيلات الجارية* مع موزع شركة DHD Express!
 
-${driverPhoneLine}${officePhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city}
+${officePhoneLine}${driverPhoneLine}📍 الولاية/المدينة: ${n.wilayaName} — ${city}
 💰 المبلغ المستحق: ${price.toLocaleString()} دج
 
 يرجى التواصل مع الموزع وإبقاء الهاتف قريباً منك لاستلام الطلبية.
