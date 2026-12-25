@@ -263,6 +263,7 @@ async function toggleAlertsAndTest() {
         body: JSON.stringify({
           username: document.getElementById('staffUsername').value.trim(),
           email: document.getElementById('staffEmail')?.value.trim() || '',
+          phone: document.getElementById('staffPhone')?.value.trim() || '',
           password: document.getElementById('staffPassword').value.trim(),
           role: document.getElementById('staffRole').value
         })
@@ -272,7 +273,8 @@ async function toggleAlertsAndTest() {
       if (box && res.inviteUrl) {
         box.style.display = 'block';
         box.innerHTML = `
-          <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!'}</b></div>
+          <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : (res.waSent || res.smsSent ? '✅ تم إضافة الموظف وإرسال الدعوة له عبر الواتساب/SMS مباشرة!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!')}</b></div>
+          ${(res.waSent || res.smsSent) ? `<div class="text-green" style="font-size:12px;margin-top:4px">📲 تم الإرسال للموظف (${res.waSent ? 'واتساب ✅' : ''}${res.waSent && res.smsSent ? ' + ' : ''}${res.smsSent ? 'SMS ✅' : ''})</div>` : ''}
           ${!res.emailSent && res.emailError ? `<div class="text-red" style="font-size:12px;margin-top:4px">⚠️ ${esc(res.emailError)}</div>` : ''}
           <div style="font-size:12.5px;margin:6px 0">🔗 رابط الموظف (الدخول + تحميل التطبيق): <code dir="ltr">${esc(res.inviteUrl)}</code> • 🔑 الكود: <code dir="ltr">${esc(res.inviteCode)}</code></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2683,6 +2685,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         body: JSON.stringify({
           username: document.getElementById('staffUsername').value.trim(),
           email: document.getElementById('staffEmail')?.value.trim() || '',
+          phone: document.getElementById('staffPhone')?.value.trim() || '',
           password: document.getElementById('staffPassword').value.trim(),
           role: document.getElementById('staffRole').value
         })
@@ -2692,7 +2695,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (box && res.inviteUrl) {
         box.style.display = 'block';
         box.innerHTML = `
-          <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!'}</b></div>
+          <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : (res.waSent || res.smsSent ? '✅ تم إضافة الموظف وإرسال الدعوة له عبر الواتساب/SMS مباشرة!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!')}</b></div>
+          ${(res.waSent || res.smsSent) ? `<div class="text-green" style="font-size:12px;margin-top:4px">📲 تم الإرسال للموظف (${res.waSent ? 'واتساب ✅' : ''}${res.waSent && res.smsSent ? ' + ' : ''}${res.smsSent ? 'SMS ✅' : ''})</div>` : ''}
           ${!res.emailSent && res.emailError ? `<div class="text-red" style="font-size:12px;margin-top:4px">⚠️ ${esc(res.emailError)}</div>` : ''}
           <div style="font-size:12.5px;margin:6px 0">🔗 رابط الموظف (الدخول + تحميل التطبيق): <code dir="ltr">${esc(res.inviteUrl)}</code> • 🔑 الكود: <code dir="ltr">${esc(res.inviteCode)}</code></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">

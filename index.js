@@ -2376,6 +2376,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             const b = JSON.parse(raw.toString('utf8') || '{}');
             const username = String(b.username || '').trim();
             const email = String(b.email || '').trim().toLowerCase();
+            const phone = String(b.phone || '').trim();
             let pw = String(b.password || '').trim();
             if (!pw) pw = String(Math.floor(100000 + Math.random() * 900000));
             const role = ['admin', 'confirm_only', 'tracking_only'].includes(b.role) ? b.role : 'confirm_only';
@@ -2386,6 +2387,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 _id: db.genId('stf'),
                 username: username || email.split('@')[0],
                 email,
+                phone,
                 passwordHash: hashStaffPassword(pw),
                 role,
                 inviteToken,
@@ -2394,7 +2396,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             };
             appSettings = await db.saveSettings({ staffUsers: [...current, newUser] });
             const roleLbl = role === 'admin' ? 'أدمن كامل' : (role === 'tracking_only' ? 'موظف تتبع الطلبيات فقط' : 'موظف تأكيد الطلبيات فقط');
-            await logActivity('الإدارة', 'إضافة حساب موظف', `${newUser.username}${email ? ` (${email})` : ''} — ${roleLbl}`);
+            await logActivity('الإدارة', 'إضافة حساب موظف', `${newUser.username}${email ? ` (${email})` : ''}${phone ? ` — ${phone}` : ''} — ${roleLbl}`);
 
             const inviteUrl = `${getPublicBaseUrl()}/staff-confirm?token=${encodeURIComponent(inviteToken)}`;
             let emailRes = { ok: false };
@@ -2409,17 +2411,34 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                     settings: appSettings
                 });
             }
+            let waOrSmsRes = { waOk: false, smsOk: false };
+            if (phone) {
+                const waInvite =
+`مرحباً ${newUser.username} 👋
+
+تمت إضافتك كموظف في نظام *${getStoreName()}* (${roleLbl}) ✅
+
+📧 الإيميل: *${email}*
+🔑 كود الدخول: *${pw}*
+
+📲 اضغط على الرابط لتأكيد حسابك وتحميل التطبيق على هاتفك:
+${inviteUrl}`;
+                const smsInvite = `${getStoreName()}: مرحباً ${newUser.username}، حسابك جاهز (${roleLbl}). الإيميل: ${email} | الكود: ${pw} | الرابط: ${inviteUrl}`;
+                waOrSmsRes = await notifyCustomerBoth(phone, waInvite, smsInvite);
+            }
             const subjectEnc = encodeURIComponent(`تأكيد حسابك في ${getStoreName()} وتحميل التطبيق`);
             const bodyEnc = encodeURIComponent(`مرحباً ${newUser.username}،\nتمت إضافتك في ${getStoreName()} (${roleLbl}).\nالإيميل: ${email}\nكود الدخول: ${pw}\nاضغط على الرابط لتأكيد الإيميل وتحميل التطبيق:\n${inviteUrl}`);
             const mailtoUrl = email ? `mailto:${encodeURIComponent(email)}?subject=${subjectEnc}&body=${bodyEnc}` : '';
 
             return sendJson(res, 200, {
                 ok: true,
-                user: { _id: newUser._id, username: newUser.username, email, role, emailVerified: false },
+                user: { _id: newUser._id, username: newUser.username, email, phone, role, emailVerified: false },
                 inviteUrl,
                 inviteCode: pw,
                 emailSent: Boolean(emailRes.ok),
                 emailError: emailRes.error || '',
+                waSent: Boolean(waOrSmsRes.waOk),
+                smsSent: Boolean(waOrSmsRes.smsOk),
                 mailtoUrl
             });
         }
