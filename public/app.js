@@ -5,8 +5,8 @@ const state = {
   shFilter: 'all',
   shSearch: '',
   confSearch: '',
-  ptFilter: 'all',
-  dhdFilter: 'all',
+  ptFilter: 'in_delivery',
+  dhdFilter: 'in_delivery',
   dhdSearch: '',
   invSearch: '',
   wilayas: [],
@@ -498,6 +498,10 @@ function renderStatus() {
   setSt('stWaDot', 'stWaTxt', s.whatsappConnected, s.whatsappConnected ? 'متصل' : 'غير متصل');
   setSt('stDbDot', 'stDbTxt', s.dbConnected, s.dbMode === 'mongodb' ? 'MongoDB' : 'محلي');
   setSt('stDhdDot', 'stDhdTxt', s.dhdConfigured, s.dhdConfigured ? 'جاهز' : 'ناقص');
+  const mtDot = document.getElementById('mtWaDot');
+  if (mtDot) mtDot.className = `dot ${s.whatsappConnected ? 'ok' : 'bad'}`;
+  const mtBadge = document.getElementById('mobileActorBadge');
+  if (mtBadge) mtBadge.textContent = getActiveActorName();
 
   const qrBtn = document.getElementById('qrLinkSidebar');
   const waBanner = document.getElementById('waDisconnectedBanner');
@@ -1039,10 +1043,13 @@ function renderFinance() {
   document.getElementById('finKpis').innerHTML = `
     <div class="kpi-card" style="--kpi-color:#22c55e"><div class="kpi-label"><span>صافي الربح</span><span>🏆</span></div><div class="kpi-value ${profit.net >= 0 ? 'text-green' : 'text-red'}">${fmtMoney(profit.net)}</div></div>
     <div class="kpi-card" style="--kpi-color:#38bdf8"><div class="kpi-label"><span>المبيعات المحصّلة</span><span>✅</span></div><div class="kpi-value">${fmtMoney(revenue.collected)}</div><div class="kpi-sub">${orders.deliveredPaid} طلبية مدفوعة</div></div>
-    <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>عند DHD (غير محصلة)</span><span>⏳</span></div><div class="kpi-value text-warn">${fmtMoney(revenue.pendingDhdCash)}</div><div class="kpi-sub">${orders.deliveredUnpaid} طلبية مسلّمة</div></div>
+    <div class="kpi-card" style="--kpi-color:#f59e0b"><div class="kpi-label"><span>فري التوصيل DHD</span><span>🚚</span></div><div class="kpi-value text-warn">${fmtMoney(costs.deliveryFees)}</div><div class="kpi-sub">عند DHD غير محصل: ${fmtMoney(revenue.pendingDhdCash)}</div></div>
     <div class="kpi-card" style="--kpi-color:#ef4444"><div class="kpi-label"><span>إجمالي المصاريف</span><span>💸</span></div><div class="kpi-value text-red">${fmtMoney(costs.operatingExpenses + costs.supplierPurchases)}</div></div>
     <div class="kpi-card" style="--kpi-color:#a78bfa"><div class="kpi-label"><span>رصيد الصندوق المقدر</span><span>🏦</span></div><div class="kpi-value">${fmtMoney(cashbox.balance)}</div></div>
   `;
+  const dhdLiveBadge = document.getElementById('dhdFeesLiveBadge');
+  if (dhdLiveBadge) dhdLiveBadge.textContent = `مصاريف توصيل DHD الفعلية: ${fmtMoney(costs.deliveryFees)}`;
+  recalcDhdProfitSplit();
 
   const goalBox = document.getElementById('monthlyGoalBox');
   if (goalBox && s.monthlyGoal) {
@@ -1340,7 +1347,7 @@ function renderSettingsAndBlacklist() {
         return `<tr>
           <td><b>${esc(u.username)}</b></td>
           <td dir="ltr" style="text-align:right">${esc(u.email || '-')}</td>
-          <td><span class="badge ${rCls}">${rLbl}</span></td>
+          <td><span class="badge ${rCls}">${rLbl}</span> ${u.emailVerified ? '<span class="badge badge-green" style="font-size:10px">✅ مؤكد</span>' : '<span class="badge badge-amber" style="font-size:10px">⏳ بانتظار التأكيد</span>'}</td>
           <td class="text-muted">${fmtDate(u.createdAt)}</td>
           <td><button class="btn btn-sm btn-danger" onclick="deleteStaffUser('${esc(u._id)}')">حذف</button></td>
         </tr>`;
@@ -2252,7 +2259,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     errEl.textContent = '';
     const selActor = document.getElementById('loginActorName')?.value || 'زينو بوزكري';
     const emailOrUser = document.getElementById('loginEmailOrUser')?.value.trim() || '';
-    const isStaffMode = selActor === '__staff__';
+    const isStaffMode = selActor.startsWith('__staff');
     const chosenActor = isStaffMode ? (emailOrUser || 'موظف') : selActor;
     localStorage.setItem('bz_actor_name', chosenActor);
     try {
@@ -3017,7 +3024,69 @@ async function notifyReturnResell(returnTracking, candidateId, btn) {
 
 function toggleStaffEmailField(val) {
   const wrap = document.getElementById('loginEmailWrap');
-  if (wrap) wrap.style.display = val === '__staff__' ? 'flex' : 'none';
+  if (wrap) wrap.style.display = String(val || '').startsWith('__staff') ? 'flex' : 'none';
+}
+
+function generateRandomStaffCode() {
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const inp = document.getElementById('staffPassword');
+  if (inp) inp.value = code;
+  toast(`🎲 تم توليد كود الدخول: ${code}`);
+}
+
+function recalcDhdProfitSplit() {
+  const box = document.getElementById('calcProfitSplitPreview');
+  if (!box) return;
+  const st = state.dashboard?.settings || {};
+  const p1Name = st.partner1Name || 'زينو بوزكري';
+  const p2Name = st.partner2Name || 'مصطفى إبراهيمي';
+  const p1Share = Number(st.partner1Share ?? 50);
+  const p2Share = Number(st.partner2Share ?? 50);
+
+  const dhdFee = Number(document.getElementById('calcDhdFee')?.value) || 0;
+  const prodCost = Number(document.getElementById('calcProdCost')?.value) || 0;
+  const totalSales = Number(document.getElementById('calcTotalSales')?.value) || 0;
+  const totalCost = dhdFee + prodCost;
+  const profit = totalSales - totalCost;
+  const p1Amount = Math.round(profit * (p1Share / 100));
+  const p2Amount = Math.round(profit * (p2Share / 100));
+
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+      <span>📦 مجموع التكلفة (DHD + المنتج): <b>${totalCost.toLocaleString()}</b></span>
+      <span>🏆 الفائدة الصافية: <b class="${profit >= 0 ? 'text-green' : 'text-red'}" style="font-size:16px">${profit.toLocaleString()}</b></span>
+    </div>
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px dashed var(--border);padding-top:8px">
+      <span>👤 حصة <b>${esc(p1Name)}</b> (${p1Share}%): <b class="text-green">${p1Amount.toLocaleString()}</b></span>
+      <span>👤 حصة <b>${esc(p2Name)}</b> (${p2Share}%): <b class="text-green">${p2Amount.toLocaleString()}</b></span>
+    </div>
+  `;
+}
+
+async function addProfitSplitToFinance(btn) {
+  const dhdFee = Number(document.getElementById('calcDhdFee')?.value) || 0;
+  const prodCost = Number(document.getElementById('calcProdCost')?.value) || 0;
+  const totalSales = Number(document.getElementById('calcTotalSales')?.value) || 0;
+  const profit = totalSales - (dhdFee + prodCost);
+  if (profit <= 0) return toast('⚠️ الفائدة يجب أن تكون أكبر من 0', true);
+  const note = document.getElementById('calcProfitNote')?.value.trim() || 'فائدة صافية';
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/capital', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'cod_collected',
+        amount: profit,
+        note: `${note} (المبيعات ${totalSales.toLocaleString()} − DHD ${dhdFee.toLocaleString()} − المنتج ${prodCost.toLocaleString()})`
+      })
+    });
+    toast(`✅ تم إدخال الفائدة (${profit.toLocaleString()}) وتقسيمها تلقائياً بين الشريكين!`);
+    await loadDashboard();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function toggleLoginPassword() {

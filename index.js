@@ -400,8 +400,33 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
     return { duplicate: false, duplicateWarning: Boolean(dupMatch), order, waSent, smsFallbackSent };
 }
 
-function scheduleDraftTwoMinuteCheck(draftId) {
+function scheduleDraftFollowUpChecks(draftId) {
     if (!draftId) return;
+    // 1) تذكير أول للزبون بعد 5 دقائق
+    setTimeout(async () => {
+        try {
+            const ord = await db.get('shopify_orders', draftId);
+            if (!ord || ord.confirmationStatus !== 'draft_pending' || ord.draft5MinSentAt) return;
+            if (appSettings.autoRecoverDrafts !== false && isConnected && ord.phone) {
+                const waId = formatWhatsAppNumber(ord.phone);
+                if (waId) {
+                    const honor = getHonorific(ord.customerName);
+                    const prodTxt = (ord.items || []).map((i) => i.name).join(' و ') || 'طلبيتك';
+                    await sendWhatsAppMessage(
+                        waId,
+                        `📝 *Draft*\n\nمرحباً ${honor} *${ord.customerName}* 👋\nتذكير سريع: مازال ما أكّدتش طلبية *${prodTxt}* (${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج).\n✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن، شكراً لك ${honor}! 💚`
+                    );
+                    ord.draft5MinSentAt = new Date().toISOString();
+                    ord.history = [...(ord.history || []), { at: ord.draft5MinSentAt, event: 'تم إرسال تذكير Draft أول بعد 5 دقائق' }];
+                    await db.upsert('shopify_orders', ord);
+                }
+            }
+        } catch (e) {
+            console.error('⚠️ خطأ في فحص Draft بعد 5 دقائق:', e.message);
+        }
+    }, 5 * 60 * 1000);
+
+    // 2) تذكير نهائي بعد 10 دقائق + تنبيه للأدمن
     setTimeout(async () => {
         try {
             const ord = await db.get('shopify_orders', draftId);
@@ -416,23 +441,23 @@ function scheduleDraftTwoMinuteCheck(draftId) {
                     try {
                         await sendWhatsAppMessage(
                             waId,
-                            `📝 *Draft*\n\nتذكير لطيف ${honor} *${ord.customerName}* 👋\nمازال ما رديتش علينا لتأكيد طلبية *${prodTxt}* (${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج).\n✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن، شكراً لك ${honor}! 💚`
+                            `📝 *Draft*\n\nتذكير أخير ${honor} *${ord.customerName}* 👋\nطلبيتك *${prodTxt}* مازالت مفتوحة بدون تأكيد بعد 10 دقائق.\n✅ أرسل *1* أو *نعم* الآن قبل نفاذ الكمية! 💚`
                         );
                         followSent = true;
                         ord.draftFollowUpSentAt = new Date().toISOString();
-                        ord.history = [...(ord.history || []), { at: ord.draftFollowUpSentAt, event: 'تم إرسال تذكير Draft بعد دقيقتين لعدم تأكيد الزبون' }];
+                        ord.history = [...(ord.history || []), { at: ord.draftFollowUpSentAt, event: 'تم إرسال تذكير Draft بعد 10 دقائق لعدم تأكيد الزبون' }];
                         await db.upsert('shopify_orders', ord);
                     } catch (e) {}
                 }
             }
 
             await sendToAdmins(
-                `📝 *Draft — تنبيه بعد دقيقتين (الزبون لم يؤكد بعد)*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة تذكير ثانية للزبون في الواتساب.' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
+                `📝 *Draft — تنبيه بعد 10 دقائق (الزبون لم يؤكد بعد)*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة التذكير للزبون بعد 10 دقائق.' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
             ).catch(() => {});
         } catch (e) {
-            console.error('⚠️ خطأ في فحص Draft بعد دقيقتين:', e.message);
+            console.error('⚠️ خطأ في فحص Draft بعد 10 دقائق:', e.message);
         }
-    }, 2 * 60 * 1000);
+    }, 10 * 60 * 1000);
 }
 
 async function handleIncomingDraftOrder(draftPayload) {
@@ -463,7 +488,7 @@ async function handleIncomingDraftOrder(draftPayload) {
                     existing.lastConfirmSentAt = new Date().toISOString();
                     existing.history = [...(existing.history || []), { at: existing.lastConfirmSentAt, event: 'تم إرسال رسالة استرجاع المسودة بعد تحديث الهاتف' }];
                     await db.upsert('shopify_orders', existing);
-                    scheduleDraftTwoMinuteCheck(existing._id);
+                    scheduleDraftFollowUpChecks(existing._id);
                 } catch (e) {}
             }
         }
@@ -495,7 +520,7 @@ async function handleIncomingDraftOrder(draftPayload) {
     }
 
     if (waSent || draftOrder.phone) {
-        scheduleDraftTwoMinuteCheck(draftOrder._id);
+        scheduleDraftFollowUpChecks(draftOrder._id);
     } else {
         await sendToAdmins(
             `📝 *Draft — طلبية مسودة بدون رقم هاتف*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}*\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*`
@@ -882,7 +907,7 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         maxCampaignCpaAlert: appSettings.maxCampaignCpaAlert ?? 1200,
         maxReturnRateAlert: appSettings.maxReturnRateAlert ?? 30,
         syncTelegramToFinance: appSettings.syncTelegramToFinance !== false,
-        staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, email: u.email || '', role: u.role || 'confirm_only', createdAt: u.createdAt }))
+        staffUsers: isStaffOnly ? [] : (appSettings.staffUsers || []).map((u) => ({ _id: u._id, username: u.username, email: u.email || '', role: u.role || 'confirm_only', emailVerified: Boolean(u.emailVerified), createdAt: u.createdAt }))
     };
 
     const sortedActivity = activityLogs
@@ -1380,6 +1405,28 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             const prodTxt = (order?.items || []).map((i) => i.name).join(' ') || 'منتج';
             const gatherUrl = `${getPublicBaseUrl()}/api/webhooks/twilio-voice/${encodeURIComponent(id)}`;
             return res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Gather numDigits="1" action="${gatherUrl}" method="POST"><Say language="ar-XA">مرحباً ${order?.customerName || ''}، معك متجر بي زد ستور لتأكيد طلبيتك ${prodTxt} إلى ولاية ${order?.wilaya || ''} بمبلغ ${Math.round(Number(order?.totalAmount) || 0)} دينار. لتأكيد الطلبية اضغط رقم واحد، وللإلغاء اضغط رقم اثنان.</Say></Gather></Response>`);
+        }
+
+        // ✅ صفحة تأكيد إيميل الموظف وتحميل التطبيق (عامة من رابط الإيميل)
+        if (pathname === '/staff-confirm' && req.method === 'GET') {
+            const token = String(urlObj.searchParams.get('token') || '').trim();
+            const staffList = Array.isArray(appSettings.staffUsers) ? appSettings.staffUsers : [];
+            const idx = staffList.findIndex((u) => u.inviteToken && u.inviteToken === token);
+            res.writeHead(idx >= 0 ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' });
+            if (idx < 0) {
+                return res.end('<html lang="ar" dir="rtl"><body style="font-family:Tahoma,sans-serif;background:#08101e;color:#f1f5f9;display:grid;place-items:center;min-height:100vh;text-align:center"><h2>❌ رابط التأكيد غير صالح أو منتهي</h2></body></html>');
+            }
+            const staff = staffList[idx];
+            if (!staff.emailVerified) {
+                staff.emailVerified = true;
+                staff.verifiedAt = new Date().toISOString();
+                staffList[idx] = staff;
+                appSettings = await db.saveSettings({ staffUsers: staffList });
+                await logActivity(staff.username, 'تأكيد إيميل الموظف', staff.email || staff.username);
+            }
+            const roleLbl = staff.role === 'admin' ? 'أدمن كامل' : (staff.role === 'tracking_only' ? 'موظف تتبع الطلبيات' : 'موظف تأكيد الطلبيات');
+            const loginUrl = `/?invite=1&email=${encodeURIComponent(staff.email || staff.username)}`;
+            return res.end(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>تأكيد الحساب وتحميل التطبيق — ${getStoreName()}</title><link rel="manifest" href="/manifest.json"><style>body{font-family:Tahoma,Arial,sans-serif;background:#070d19;color:#f8fafc;margin:0;min-height:100vh;display:grid;place-items:center;padding:18px}.card{background:#0f172a;border:1px solid #1e293b;border-radius:20px;max-width:450px;width:100%;padding:26px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.5)}.badge{display:inline-block;background:rgba(34,197,94,.16);color:#4ade80;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:700;margin-bottom:10px}.box{background:#111c33;border:1px solid #233354;border-radius:12px;padding:14px;text-align:right;margin:14px 0;font-size:14px;line-height:1.9}.btn{display:block;width:100%;box-sizing:border-box;text-decoration:none;border:none;border-radius:12px;padding:14px;font-size:15px;font-weight:800;cursor:pointer;margin-top:10px}.btn-g{background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff}.btn-b{background:#0284c7;color:#fff}</style></head><body><div class="card"><div class="badge">✅ تم تأكيد الإيميل بنجاح</div><h2 style="margin:6px 0">مرحباً ${staff.username} في ${getStoreName()}</h2><p style="color:#94a3b8;font-size:13.5px">تم تفعيل حسابك بصلاحية: <b>${roleLbl}</b></p><div class="box"><div>📧 <b>الإيميل للدخول:</b> <span dir="ltr">${staff.email || staff.username}</span></div><div>🔑 <b>الكود الخاص بك:</b> مرسل في رسالة الإيميل</div></div><button id="pwaBtn" class="btn btn-g" onclick="triggerInstall()">📲 تحميل وتثبيت تطبيق ${getStoreName()} على الهاتف</button><a href="${loginUrl}" class="btn btn-b">🔐 دخول بالحساب والكود الآن ←</a><p style="color:#94a3b8;font-size:12px;margin-top:14px;line-height:1.6">على أندرويد: اضغط زر التثبيت أو قائمة المتصفح (⋮) ← "تثبيت التطبيق".<br>على آيفون: اضغط مشاركة (⬆️) ← "إضافة إلى الشاشة الرئيسية".</p></div><script>let dp=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;});async function triggerInstall(){if(dp){dp.prompt();await dp.userChoice;dp=null;}else{alert('للتثبيت على الهاتف: اضغط قائمة المتصفح (⋮) واختر "تثبيت التطبيق" أو "إضافة إلى الشاشة الرئيسية".');}}</script></body></html>`);
         }
 
         // ✅ صفحة تأكيد الطلبية للزبون بالزر الأخضر (عامة بدون تسجيل دخول)
@@ -2323,29 +2370,33 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             return res.end(JSON.stringify(backup, null, 2));
         }
 
-        // 👥 إدارة حسابات الموظفين بصلاحيات محددة (بالإيميل + إرسال رابط الدعوة والتطبيق)
+        // 👥 إدارة حسابات الموظفين بصلاحيات محددة (بالإيميل + كود تلقائي + رابط تأكيد وتحميل التطبيق)
         if (pathname === '/api/staff' && req.method === 'POST') {
             const raw = await readRawBody(req);
             const b = JSON.parse(raw.toString('utf8') || '{}');
             const username = String(b.username || '').trim();
             const email = String(b.email || '').trim().toLowerCase();
-            const pw = String(b.password || '').trim();
+            let pw = String(b.password || '').trim();
+            if (!pw) pw = String(Math.floor(100000 + Math.random() * 900000));
             const role = ['admin', 'confirm_only', 'tracking_only'].includes(b.role) ? b.role : 'confirm_only';
-            if ((!username && !email) || !pw) return sendJson(res, 400, { error: 'الاسم أو الإيميل وكلمة السر مطلوبان' });
+            if (!username && !email) return sendJson(res, 400, { error: 'اسم الموظف أو الإيميل مطلوب' });
             const current = Array.isArray(appSettings.staffUsers) ? appSettings.staffUsers : [];
+            const inviteToken = crypto.randomBytes(12).toString('hex');
             const newUser = {
                 _id: db.genId('stf'),
                 username: username || email.split('@')[0],
                 email,
                 passwordHash: hashStaffPassword(pw),
                 role,
+                inviteToken,
+                emailVerified: false,
                 createdAt: new Date().toISOString()
             };
             appSettings = await db.saveSettings({ staffUsers: [...current, newUser] });
             const roleLbl = role === 'admin' ? 'أدمن كامل' : (role === 'tracking_only' ? 'موظف تتبع الطلبيات فقط' : 'موظف تأكيد الطلبيات فقط');
             await logActivity('الإدارة', 'إضافة حساب موظف', `${newUser.username}${email ? ` (${email})` : ''} — ${roleLbl}`);
 
-            const inviteUrl = `${getPublicBaseUrl()}/?invite=1${email ? `&email=${encodeURIComponent(email)}` : ''}`;
+            const inviteUrl = `${getPublicBaseUrl()}/staff-confirm?token=${encodeURIComponent(inviteToken)}`;
             let emailRes = { ok: false };
             if (email) {
                 emailRes = await emailService.sendStaffInviteEmail({
@@ -2358,13 +2409,13 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                     settings: appSettings
                 });
             }
-            const subjectEnc = encodeURIComponent(`دعوة عمل في ${getStoreName()} — رابط الدخول والتطبيق`);
-            const bodyEnc = encodeURIComponent(`مرحباً ${newUser.username}،\nتمت إضافتك في ${getStoreName()} (${roleLbl}).\nالإيميل: ${email}\nكود الدخول: ${pw}\nرابط الدخول وتحميل التطبيق:\n${inviteUrl}`);
+            const subjectEnc = encodeURIComponent(`تأكيد حسابك في ${getStoreName()} وتحميل التطبيق`);
+            const bodyEnc = encodeURIComponent(`مرحباً ${newUser.username}،\nتمت إضافتك في ${getStoreName()} (${roleLbl}).\nالإيميل: ${email}\nكود الدخول: ${pw}\nاضغط على الرابط لتأكيد الإيميل وتحميل التطبيق:\n${inviteUrl}`);
             const mailtoUrl = email ? `mailto:${encodeURIComponent(email)}?subject=${subjectEnc}&body=${bodyEnc}` : '';
 
             return sendJson(res, 200, {
                 ok: true,
-                user: { _id: newUser._id, username: newUser.username, email, role },
+                user: { _id: newUser._id, username: newUser.username, email, role, emailVerified: false },
                 inviteUrl,
                 inviteCode: pw,
                 emailSent: Boolean(emailRes.ok),

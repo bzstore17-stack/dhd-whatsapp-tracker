@@ -55,7 +55,9 @@
           <select id="loginActorName" class="input" onchange="toggleStaffEmailField(this.value)">
             <option value="زينو بوزكري">زينو بوزكري (الأدمن — 0772744137)</option>
             <option value="مصطفى إبراهيمي">مصطفى إبراهيمي (الشريك — 0666473014)</option>
-            <option value="__staff__">👨‍💼 دخول موظف بالإيميل / حساب خاص</option>
+            <option value="__staff_confirm__">✅ موظف تأكيد الطلبية (بالإيميل والكود)</option>
+            <option value="__staff_tracking__">🚚 موظف تتبع الطلبيات (بالإيميل والكود)</option>
+            <option value="__staff__">👨‍💼 أدمن / موظف آخر (بالإيميل والكود)</option>
           </select>
         </div>
 
@@ -124,6 +126,20 @@
 
     <!-- المحتوى الرئيسي -->
     <main class="main">
+      <div class="mobile-topbar">
+        <div class="mt-brand">
+          <div class="brand-mark" style="width:34px;height:34px;font-size:13px;border-radius:10px">BZ</div>
+          <div>
+            <b>BZ STORE</b>
+            <small id="mobileActorBadge">لوحة التحكم</small>
+          </div>
+        </div>
+        <div class="mt-actions">
+          <span class="mt-dot-pill"><i id="mtWaDot" class="dot"></i> WA</span>
+          <button type="button" class="btn btn-sm btn-warn" onclick="testWorkAlarmNow()" title="منبه العمل">⏰</button>
+          <button type="button" class="btn btn-sm" onclick="lockDashboardScreen()" title="تبديل الحساب">🔒</button>
+        </div>
+      </div>
       <div id="waDisconnectedBanner" class="alert-banner danger" style="display:none">
         <span>⚠️ <b>الواتساب غير متصل حالياً!</b> لن تصل رسائل التأكيد والتتبع حتى تعاود الربط.</span>
         <a href="/qr" class="btn btn-sm btn-primary">ربط الواتساب (QR)</a>
@@ -323,8 +339,8 @@
             <div id="postTrackSummary" style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px"></div>
           </div>
           <div id="postTrackFilterChips" class="chip-group">
-            <button class="chip active" data-pt-filter="all">الكل</button>
-            <button class="chip" data-pt-filter="in_delivery">🚗 التوصيلات الجارية (DHD)</button>
+            <button class="chip active" data-pt-filter="in_delivery">🚗 التوصيلات الجارية فقط (DHD)</button>
+            <button class="chip" data-pt-filter="all">الكل</button>
             <button class="chip" data-pt-filter="tentative">📵 لم يرد على الموصل</button>
             <button class="chip" data-pt-filter="in_transit">🚚 في الطريق / قيد التوصيل</button>
             <button class="chip" data-pt-filter="contacted">📞 تم الاتصال بالزبون</button>
@@ -355,10 +371,10 @@
             <input id="dhdSearch" type="search" class="input search-input" style="max-width:320px" placeholder="🔍 بحث بالتتبع، الاسم، الهاتف، الولاية...">
           </div>
           <div id="dhdFilterChips" class="chip-group">
-            <button class="chip active" data-dhd-filter="all">الكل</button>
+            <button class="chip active" data-dhd-filter="in_delivery">🚗 التوصيلات الجارية فقط</button>
+            <button class="chip" data-dhd-filter="all">الكل</button>
             <button class="chip" data-dhd-filter="to_wilaya">إلى الولاية</button>
             <button class="chip" data-dhd-filter="at_hub">في المركز / المكتب</button>
-            <button class="chip" data-dhd-filter="in_delivery">قيد التوصيل</button>
             <button class="chip" data-dhd-filter="tentative">محاولة / لم يرد</button>
             <button class="chip" data-dhd-filter="postponed">مؤجلة</button>
             <button class="chip" data-dhd-filter="delivered">تم التسليم</button>
@@ -486,6 +502,35 @@
         </div>
 
         <div id="finKpis" class="kpi-grid"></div>
+
+        <div class="panel" style="margin-top:16px;border:1px solid rgba(34,197,94,0.35)">
+          <div class="panel-header" style="flex-wrap:wrap;gap:8px">
+            <h3>🧮 حاسبة DHD وتكلفة المنتج وتقسيم الفائدة (زينو ومصطفى)</h3>
+            <span id="dhdFeesLiveBadge" class="badge badge-warn">مصاريف توصيل DHD: 0 دج</span>
+          </div>
+          <div class="grid-2" style="gap:10px">
+            <div class="field">
+              <label>فري توصيل DHD (مثال: 450,000 سنتيم / 4,500 دج)</label>
+              <input id="calcDhdFee" type="number" min="0" class="input" value="450000" oninput="recalcDhdProfitSplit()">
+            </div>
+            <div class="field">
+              <label>تكلفة المنتج (مثال: 1,150,000 سنتيم / 11,500 دج)</label>
+              <input id="calcProdCost" type="number" min="0" class="input" value="1150000" oninput="recalcDhdProfitSplit()">
+            </div>
+            <div class="field">
+              <label>إجمالي المبيعات (للفائدة 700,000 أو 650,000)</label>
+              <input id="calcTotalSales" type="number" min="0" class="input" value="2300000" oninput="recalcDhdProfitSplit()">
+            </div>
+            <div class="field">
+              <label>ملاحظة العملية</label>
+              <input id="calcProfitNote" class="input" value="فائدة صافية بعد خصم DHD وتكلفة المنتج">
+            </div>
+          </div>
+          <div id="calcProfitSplitPreview" style="margin-top:12px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid var(--border)"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <button type="button" class="btn btn-primary" onclick="addProfitSplitToFinance(this)">➕ إدخال الفائدة في الأرباح وتقسيمها بين زينو ومصطفى</button>
+          </div>
+        </div>
 
         <div class="grid-2" style="margin-top:16px">
           <div class="panel">
@@ -1185,8 +1230,11 @@
           </div>
           <form id="staffForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
             <input id="staffUsername" class="input" placeholder="اسم الموظف (مثال: سارة)" required style="flex:1;min-width:140px">
-            <input id="staffEmail" type="email" class="input" placeholder="الإيميل (مثال: sara@bzstore.dz)" style="flex:1;min-width:180px">
-            <input id="staffPassword" type="password" class="input" placeholder="كلمة السر الخاصة بالموظف" required style="flex:1;min-width:140px">
+            <input id="staffEmail" type="email" class="input" placeholder="الإيميل (مثال: sara@bzstore.dz)" required style="flex:1;min-width:180px">
+            <div style="display:flex;gap:6px;flex:1;min-width:180px">
+              <input id="staffPassword" type="text" class="input" placeholder="كود الدخول (أو فارغ للتوليد التلقائي)" style="flex:1">
+              <button type="button" class="btn btn-sm btn-info" onclick="generateRandomStaffCode()" title="توليد كود تلقائي">🎲 كود</button>
+            </div>
             <select id="staffRole" class="input" style="min-width:190px">
               <option value="confirm_only">موظف تأكيد الطلبيات فقط</option>
               <option value="tracking_only">موظف تتبع الطلبيات فقط</option>

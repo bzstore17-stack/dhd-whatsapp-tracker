@@ -103,8 +103,8 @@ async function sendStaffInviteEmail({ toEmail, staffName, roleLabel, inviteCode,
             <div>📧 <b>الإيميل:</b> ${cleanEmail}</div>
             <div style="margin-top:6px">🔑 <b>كود الدخول:</b> <code style="font-size:16px;font-weight:bold">${inviteCode}</code></div>
           </div>
-          <p>اضغط على الرابط التالي للدخول بالإيميل والكود وتحميل التطبيق على هاتفك:</p>
-          <a href="${inviteUrl}" style="display:inline-block;background:#16a34a;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold">🔐 فتح ${storeName} وتحميل التطبيق</a>
+          <p>اضغط على الزر التالي لتأكيد الإيميل الخاص بك وتحميل تطبيق ${storeName} على هاتفك، ثم ادخل بالإيميل والكود أعلاه:</p>
+          <a href="${inviteUrl}" style="display:inline-block;background:#16a34a;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold">✅ تأكيد الإيميل وتحميل التطبيق</a>
           <p style="font-size:12px;color:#64748b;margin-top:16px">الرابط المباشر: ${inviteUrl}</p>
         </div>
       </div>
