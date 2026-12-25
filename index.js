@@ -2927,7 +2927,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             let b = {};
             try { b = JSON.parse(raw.toString('utf8') || '{}'); } catch (_) {}
             const limit = b.scope === 'all' ? 500 : (Number(b.limit) || 10);
-            const orders = await dhd.fetchAllDhdOrders(dhdConfig, 5);
+            const orders = (await dhd.fetchAllDhdOrders(config, 5)) || [];
             const active = orders
                 .map(o => ({ raw: o, n: dhd.normalizeDhdStatus(o) }))
                 .filter(x => x.n.phone && !x.n.isDelivered && !x.n.isReturn && !x.n.isCancelled);
@@ -2941,10 +2941,12 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             const sentKey = `SATURDAY_APOLOGY_${today}`;
             const seenPhones = new Set();
             let sentCount = 0;
+            let waCount = 0;
+            let smsCount = 0;
             const details = [];
 
             for (const item of active) {
-                if (sentCount >= limit && b.scope !== 'all') break;
+                if (details.length >= limit && b.scope !== 'all') break;
                 const n = item.n;
                 const phoneDigits = db.normalizePhoneDigits(n.phone);
                 if (!phoneDigits || seenPhones.has(phoneDigits)) continue;
@@ -2962,20 +2964,28 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 const smsText = `${getStoreName()}: مرحباً ${honor} ${n.name}، نعتذر عن التأخر في طلبيتك ${n.tracking}، والاستلام سيكون يوم السبت إن شاء الله. شكراً لتفهمك.`;
 
                 const resSend = await notifyCustomerBoth(n.phone, waText, smsText);
-                await db.markSentOrder(n.tracking, sentKey);
-                if (resSend.waOk || resSend.smsOk) sentCount++;
+                if (resSend.waOk) waCount++;
+                if (resSend.smsOk) smsCount++;
+                if (resSend.waOk || resSend.smsOk) {
+                    await db.markSentOrder(n.tracking, sentKey);
+                    sentCount++;
+                }
                 details.push({ tracking: n.tracking, name: n.name, phone: n.phone, waOk: !!resSend.waOk, smsOk: !!resSend.smsOk });
             }
 
-            await logActivity(getRequestActor(sessionUser), 'إرسال اعتذار التأخر وموعد السبت (DHD)', `تم إرسال ${sentCount} رسالة`);
+            const actorName = sessionUser?.name || 'الأدمن';
+            await logActivity(actorName, 'إرسال اعتذار التأخر وموعد السبت (DHD)', `تم إرسال ${sentCount} رسالة (واتساب: ${waCount}، SMS: ${smsCount})`);
             return sendJson(res, 200, {
                 ok: true,
                 sentCount,
+                waCount,
+                smsCount,
+                waConnected: !!isConnected,
                 totalActive: active.length,
                 details,
                 message: sentCount > 0
-                    ? `✅ تم إرسال رسالة الاعتذار وموعد السبت لـ ${sentCount} زبون في DHD`
-                    : 'ℹ️ لا توجد طلبيات جديدة للإرسال أو تم إرسالها مسبقاً اليوم'
+                    ? `✅ تم إرسال رسالة الاعتذار وموعد السبت لـ ${sentCount} زبون (واتساب: ${waCount} | SMS: ${smsCount})`
+                    : (!isConnected ? '⚠️ واتساب غير متصل حالياً على السيرفر، تأكد من ربط الواتساب ثم أعد المحاولة' : 'ℹ️ لا توجد طلبيات جديدة للإرسال أو تم إرسالها مسبقاً اليوم')
             });
         }
 
