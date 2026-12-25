@@ -273,6 +273,7 @@ async function toggleAlertsAndTest() {
         box.style.display = 'block';
         box.innerHTML = `
           <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!'}</b></div>
+          ${!res.emailSent && res.emailError ? `<div class="text-red" style="font-size:12px;margin-top:4px">⚠️ ${esc(res.emailError)}</div>` : ''}
           <div style="font-size:12.5px;margin:6px 0">🔗 رابط الموظف (الدخول + تحميل التطبيق): <code dir="ltr">${esc(res.inviteUrl)}</code> • 🔑 الكود: <code dir="ltr">${esc(res.inviteCode)}</code></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn btn-sm btn-primary" onclick="navigator.clipboard.writeText('${esc(res.inviteUrl)}\\nالإيميل: ${esc(res.user?.email || '')}\\nالكود: ${esc(res.inviteCode)}');toast('✅ تم نسخ الرابط والكود')">📋 نسخ الرابط والكود</button>
@@ -2692,6 +2693,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         box.style.display = 'block';
         box.innerHTML = `
           <div><b>${res.emailSent ? '✅ تم إضافة الموظف وإرسال الإيميل تلقائياً!' : '✅ تم إضافة الموظف وتجهيز رابط الدعوة!'}</b></div>
+          ${!res.emailSent && res.emailError ? `<div class="text-red" style="font-size:12px;margin-top:4px">⚠️ ${esc(res.emailError)}</div>` : ''}
           <div style="font-size:12.5px;margin:6px 0">🔗 رابط الموظف (الدخول + تحميل التطبيق): <code dir="ltr">${esc(res.inviteUrl)}</code> • 🔑 الكود: <code dir="ltr">${esc(res.inviteCode)}</code></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn btn-sm btn-primary" onclick="navigator.clipboard.writeText('${esc(res.inviteUrl)}\\nالإيميل: ${esc(res.user?.email || '')}\\nالكود: ${esc(res.inviteCode)}');toast('✅ تم نسخ الرابط والكود')">📋 نسخ الرابط والكود</button>
