@@ -75,6 +75,7 @@
         </div>
 
         <button type="submit" class="btn btn-primary login-submit-btn">🔐 دخول إلى BZ STORE</button>
+        <button type="button" class="btn btn-info" style="width:100%;margin-top:6px" onclick="installPwa()">📲 تحميل الموقع / تثبيت التطبيق</button>
         <div id="loginError" class="text-red" style="font-size:13px;min-height:18px"></div>
         <div class="login-foot-note">🔒 نظام محمي — جميع العمليات مسجّلة باسم المسؤول</div>
       </form>
@@ -118,7 +119,7 @@
         <div class="status-row"><span><i id="stDbDot" class="dot"></i> قاعدة البيانات</span><b id="stDbTxt">...</b></div>
         <div class="status-row"><span><i id="stDhdDot" class="dot"></i> DHD API</span><b id="stDhdTxt">...</b></div>
         <a id="qrLinkSidebar" href="/qr" class="btn btn-sm btn-warn" style="display:none;margin-top:4px;text-align:center">🔑 ربط واتساب (QR)</a>
-        <button id="installPwaSidebarBtn" type="button" class="btn btn-sm btn-primary" style="display:none;margin-top:4px" onclick="installPwa()">📲 تثبيت التطبيق</button>
+        <button id="installPwaSidebarBtn" type="button" class="btn btn-sm btn-primary" style="margin-top:6px;width:100%" onclick="installPwa()">📲 تحميل الموقع / التطبيق</button>
         <button type="button" class="btn btn-sm btn-warn" style="margin-top:4px;width:100%" onclick="testWorkAlarmNow()">⏰ منبه العمل (09:00 / 10:00)</button>
         <button type="button" class="btn btn-sm" style="margin-top:6px;width:100%" onclick="lockDashboardScreen()">🔒 قفل / تبديل الحساب</button>
       </div>

@@ -364,12 +364,12 @@ async function installPwa() {
       toast('📲 جاري تثبيت تطبيق BZ STORE على هاتفك!');
     }
     deferredInstallPrompt = null;
-    ['installPwaBtn', 'installPwaSidebarBtn'].forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.style.display = 'none';
-    });
+    const topBtn = document.getElementById('installPwaBtn');
+    if (topBtn) topBtn.style.display = 'none';
   } else {
-    toast('📲 للتثبيت على أندرويد: اضغط قائمة المتصفح (⋮) ثم "إضافة إلى الشاشة الرئيسية" أو "تثبيت التطبيق"');
+    const m = document.getElementById('staffAppDownloadModal');
+    if (m) m.classList.add('open');
+    toast('📲 للتثبيت: اضغط قائمة المتصفح (⋮) ثم "تثبيت التطبيق" أو "إضافة إلى الشاشة الرئيسية"');
   }
 }
 
