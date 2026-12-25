@@ -402,57 +402,48 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
 
 function scheduleDraftFollowUpChecks(draftId) {
     if (!draftId) return;
-    // 1) تذكير أول للزبون بعد 5 دقائق
+    // الانتظار 10 دقائق كاملة قبل إرسال أي رسالة للزبون أو تنبيه للأدمن
     setTimeout(async () => {
         try {
             const ord = await db.get('shopify_orders', draftId);
-            if (!ord || ord.confirmationStatus !== 'draft_pending' || ord.draft5MinSentAt) return;
+            if (!ord || ord.confirmationStatus !== 'draft_pending' || ord.lastConfirmSentAt || ord.draftFollowUpSentAt) return;
+
+            // تحقق إذا أكمل الزبون طلبية حقيقية خلال الـ 10 دقائق
+            const phoneNorm = db.normalizePhoneDigits(ord.phone);
+            if (phoneNorm) {
+                const allOrders = await db.list('shopify_orders');
+                const draftTs = new Date(ord.createdAt || 0).getTime();
+                const completedReal = allOrders.find((o) =>
+                    !o.isDraft &&
+                    db.normalizePhoneDigits(o.phone) === phoneNorm &&
+                    new Date(o.createdAt || 0).getTime() >= draftTs - 5 * 60 * 1000
+                );
+                if (completedReal) {
+                    ord.confirmationStatus = 'cancelled';
+                    ord.note = [ord.note, 'أكمل الزبون الطلبية الحقيقية خلال 10 دقائق'].filter(Boolean).join(' | ');
+                    ord.updatedAt = new Date().toISOString();
+                    await db.upsert('shopify_orders', ord);
+                    return;
+                }
+            }
+
+            let followSent = false;
             if (appSettings.autoRecoverDrafts !== false && isConnected && ord.phone) {
                 const waId = formatWhatsAppNumber(ord.phone);
                 if (waId) {
-                    const honor = getHonorific(ord.customerName);
-                    const prodTxt = (ord.items || []).map((i) => i.name).join(' و ') || 'طلبيتك';
-                    await sendWhatsAppMessage(
-                        waId,
-                        `📝 *Draft*\n\nمرحباً ${honor} *${ord.customerName}* 👋\nتذكير سريع: مازال ما أكّدتش طلبية *${prodTxt}* (${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج).\n✅ أرسل رقم *1* أو كلمة *نعم* لتأكيدها الآن، شكراً لك ${honor}! 💚`
-                    );
-                    ord.draft5MinSentAt = new Date().toISOString();
-                    ord.history = [...(ord.history || []), { at: ord.draft5MinSentAt, event: 'تم إرسال تذكير Draft أول بعد 5 دقائق' }];
-                    await db.upsert('shopify_orders', ord);
-                }
-            }
-        } catch (e) {
-            console.error('⚠️ خطأ في فحص Draft بعد 5 دقائق:', e.message);
-        }
-    }, 5 * 60 * 1000);
-
-    // 2) تذكير نهائي بعد 10 دقائق + تنبيه للأدمن
-    setTimeout(async () => {
-        try {
-            const ord = await db.get('shopify_orders', draftId);
-            if (!ord || ord.confirmationStatus !== 'draft_pending') return;
-
-            let followSent = false;
-            if (appSettings.autoRecoverDrafts !== false && isConnected && ord.phone && !ord.draftFollowUpSentAt) {
-                const waId = formatWhatsAppNumber(ord.phone);
-                if (waId) {
-                    const honor = getHonorific(ord.customerName);
-                    const prodTxt = (ord.items || []).map((i) => i.name).join(' و ') || 'طلبيتك';
                     try {
-                        await sendWhatsAppMessage(
-                            waId,
-                            `📝 *Draft*\n\nتذكير أخير ${honor} *${ord.customerName}* 👋\nطلبيتك *${prodTxt}* مازالت مفتوحة بدون تأكيد بعد 10 دقائق.\n✅ أرسل *1* أو *نعم* الآن قبل نفاذ الكمية! 💚`
-                        );
+                        await sendWhatsAppMessage(waId, buildDraftRecoveryMessage(ord, getStoreName()));
                         followSent = true;
-                        ord.draftFollowUpSentAt = new Date().toISOString();
-                        ord.history = [...(ord.history || []), { at: ord.draftFollowUpSentAt, event: 'تم إرسال تذكير Draft بعد 10 دقائق لعدم تأكيد الزبون' }];
+                        ord.lastConfirmSentAt = new Date().toISOString();
+                        ord.draftFollowUpSentAt = ord.lastConfirmSentAt;
+                        ord.history = [...(ord.history || []), { at: ord.lastConfirmSentAt, event: 'تم إرسال رسالة تأكيد Draft للزبون بعد مرور 10 دقائق بدون تأكيد' }];
                         await db.upsert('shopify_orders', ord);
                     } catch (e) {}
                 }
             }
 
             await sendToAdmins(
-                `📝 *Draft — تنبيه بعد 10 دقائق (الزبون لم يؤكد بعد)*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة التذكير للزبون بعد 10 دقائق.' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
+                `📝 *Draft — مرّت 10 دقائق والزبون لم يكمل الطلبية*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة تأكيد الطلبية للزبون الآن (بعد 10 دقائق).' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
             ).catch(() => {});
         } catch (e) {
             console.error('⚠️ خطأ في فحص Draft بعد 10 دقائق:', e.message);
@@ -480,17 +471,8 @@ async function handleIncomingDraftOrder(draftPayload) {
         existing.totalAmount = draftOrder.totalAmount || existing.totalAmount;
         existing.updatedAt = new Date().toISOString();
         await db.upsert('shopify_orders', existing);
-        if (appSettings.autoRecoverDrafts !== false && isConnected && !existing.lastConfirmSentAt) {
-            const waId = formatWhatsAppNumber(existing.phone);
-            if (waId) {
-                try {
-                    await sendWhatsAppMessage(waId, buildDraftRecoveryMessage(existing, getStoreName()));
-                    existing.lastConfirmSentAt = new Date().toISOString();
-                    existing.history = [...(existing.history || []), { at: existing.lastConfirmSentAt, event: 'تم إرسال رسالة استرجاع المسودة بعد تحديث الهاتف' }];
-                    await db.upsert('shopify_orders', existing);
-                    scheduleDraftFollowUpChecks(existing._id);
-                } catch (e) {}
-            }
+        if (existing.phone && !existing.lastConfirmSentAt) {
+            scheduleDraftFollowUpChecks(existing._id);
         }
         return { ok: true, updated: true, order: existing };
     }
@@ -505,29 +487,12 @@ async function handleIncomingDraftOrder(draftPayload) {
     await db.upsert('shopify_orders', draftOrder);
     googleSheets.pushOrderToGoogleSheet(draftOrder, appSettings).catch(() => {});
 
-    let waSent = false;
-    if (appSettings.autoRecoverDrafts !== false && isConnected && draftOrder.phone) {
-        const waId = formatWhatsAppNumber(draftOrder.phone);
-        if (waId) {
-            try {
-                await sendWhatsAppMessage(waId, buildDraftRecoveryMessage(draftOrder, getStoreName()));
-                waSent = true;
-                draftOrder.lastConfirmSentAt = new Date().toISOString();
-                draftOrder.history = [...(draftOrder.history || []), { at: draftOrder.lastConfirmSentAt, event: 'تم إرسال رسالة استرجاع المسودة (Draft) عبر واتساب' }];
-                await db.upsert('shopify_orders', draftOrder);
-            } catch (e) {}
-        }
-    }
-
-    if (waSent || draftOrder.phone) {
+    // لا نرسل أي رسالة فوراً — ننتظر 10 دقائق كاملة ثم نتحقق إذا لم يؤكد الزبون
+    if (draftOrder.phone) {
         scheduleDraftFollowUpChecks(draftOrder._id);
-    } else {
-        await sendToAdmins(
-            `📝 *Draft — طلبية مسودة بدون رقم هاتف*\n\n📦 الرقم: *${draftOrder.shopifyOrderName}*\n👤 الزبون: *${draftOrder.customerName}*\n💰 المبلغ: *${Math.round(Number(draftOrder.totalAmount) || 0).toLocaleString()} دج*`
-        ).catch(() => {});
     }
 
-    return { ok: true, order: draftOrder, waSent };
+    return { ok: true, order: draftOrder, waSent: false, delayedMinutes: 10 };
 }
 
 // ===== مصادقة لوحة التحكم وصلاحيات الفريق =====

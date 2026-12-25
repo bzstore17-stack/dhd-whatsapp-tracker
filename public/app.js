@@ -708,6 +708,23 @@ function renderOrders() {
   const dateInfoEl = document.getElementById('shDateCountInfo');
   if (dateInfoEl) dateInfoEl.textContent = `${pendingOrdersAll.length} طلبية`;
 
+  const allOrdersInDateRange = shOrders.filter((o) => {
+    if (state.shDateMode === 'all') return true;
+    const oYmd = getAlgiersYmd(o.createdAt || o.updatedAt);
+    if (!oYmd) return state.shDateMode === 'today';
+    if (state.shDateMode === 'today') return oYmd === todayYmd;
+    if (state.shDateMode === 'yesterday') return oYmd === yestYmd;
+    if (state.shDateMode === 'week') return oYmd >= weekStartYmd && oYmd <= todayYmd;
+    if (state.shDateMode === 'custom' && state.shDateCustom) return oYmd === state.shDateCustom;
+    return true;
+  });
+  const confInDateRange = allOrdersInDateRange.filter(isConfirmedOrder).length;
+  const ratePct = allOrdersInDateRange.length > 0 ? Math.round((confInDateRange / allOrdersInDateRange.length) * 100) : 0;
+  const rateEl = document.getElementById('shConfirmRateBadge');
+  if (rateEl) {
+    rateEl.textContent = `✅ نسبة التأكيد: ${ratePct}% (${confInDateRange}/${allOrdersInDateRange.length})`;
+  }
+
   document.getElementById('shopifyCount').textContent = pendingOrdersAll.length;
   if (document.getElementById('tabPendingCount')) document.getElementById('tabPendingCount').textContent = pendingOrdersAll.length;
   if (document.getElementById('tabConfirmedCount')) document.getElementById('tabConfirmedCount').textContent = confirmedOrdersAll.length;
@@ -3562,8 +3579,21 @@ async function sendSaturdayApologyNow(btn) {
 
 function setStatsPeriod(period, btn) {
   state.statsPeriod = period;
+  if (period !== 'custom') {
+    state.statsCustomDate = '';
+    const pk = document.getElementById('statsDatePicker');
+    if (pk) pk.value = '';
+  }
   document.querySelectorAll('#statsPeriodChips .chip').forEach((c) => c.classList.remove('active'));
   if (btn) btn.classList.add('active');
+  renderStatsView();
+}
+
+function setStatsCustomDate(val) {
+  if (!val) return setStatsPeriod('month', document.querySelector('#statsPeriodChips [data-stats-period="month"]'));
+  state.statsPeriod = 'custom';
+  state.statsCustomDate = val;
+  document.querySelectorAll('#statsPeriodChips .chip').forEach((c) => c.classList.remove('active'));
   renderStatsView();
 }
 
@@ -3572,6 +3602,7 @@ function inStatsPeriod(dtStr, period) {
   const ymd = getAlgiersYmd(dtStr || new Date());
   if (!ymd) return false;
   const today = getAlgiersYmd(new Date());
+  if (period === 'custom' && state.statsCustomDate) return ymd === state.statsCustomDate;
   if (period === 'today') return ymd === today;
   if (period === 'month') return ymd.slice(0, 7) === today.slice(0, 7);
   if (period === 'year') return ymd.slice(0, 4) === today.slice(0, 4);
@@ -3635,7 +3666,19 @@ function renderStatsView() {
     .filter((l) => inStatsPeriod(l.date || l.createdAt, period))
     .reduce((s, l) => s + (Number(l.amountPaid ?? l.amount) || 0), 0);
 
+  const isConfOrd = (o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd';
+  const periodConfCount = shOrders.filter(isConfOrd).length;
+  const periodConfRate = shOrders.length > 0 ? Math.round((periodConfCount / shOrders.length) * 100) : 0;
+
+  const todayYmdAll = getAlgiersYmd(new Date());
+  const allShOrders = dash.shopifyOrders || [];
+  const todaySh = allShOrders.filter((o) => getAlgiersYmd(o.createdAt || o.updatedAt) === todayYmdAll);
+  const todayConfRate = todaySh.length > 0 ? Math.round((todaySh.filter(isConfOrd).length / todaySh.length) * 100) : 0;
+  const monthSh = allShOrders.filter((o) => getAlgiersYmd(o.createdAt || o.updatedAt).slice(0, 7) === todayYmdAll.slice(0, 7));
+  const monthConfRate = monthSh.length > 0 ? Math.round((monthSh.filter(isConfOrd).length / monthSh.length) * 100) : 0;
+
   kpiGrid.innerHTML = `
+    <div class="kpi"><div class="kpi-label">🎯 نسبة تأكيد الطلبيات</div><div class="kpi-val text-green">${periodConfRate}%</div><div class="kpi-sub">${periodConfCount} من ${shOrders.length} • اليوم: ${todayConfRate}% • الشهر: ${monthConfRate}%</div></div>
     <div class="kpi"><div class="kpi-label">📦 إجمالي الحبات المرسلة</div><div class="kpi-val text-blue">${totalPieces.toLocaleString()} حبة</div><div class="kpi-sub">من أصل ${totalDhd} طرد في DHD</div></div>
     <div class="kpi"><div class="kpi-label">✅ نسبة التوصيلات التامة</div><div class="kpi-val text-green">${delPct}%</div><div class="kpi-sub">${delivered} طرد مُسلّم</div></div>
     <div class="kpi"><div class="kpi-label">🚨 نسبة الطرود المرجعة</div><div class="kpi-val text-red">${retPct}%</div><div class="kpi-sub">${returned} طرد روتور</div></div>
@@ -3762,3 +3805,76 @@ function renderStatsView() {
     });
   }
 }
+
+// ===== الوضع الليلي/النهاري + تبديل اللغة (عربي / إنجليزي فقط) =====
+function applyThemeMode(mode) {
+  const m = mode === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', m);
+  localStorage.setItem('bz_theme', m);
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = m === 'light' ? '🌙 ليل' : '☀️ نهار';
+}
+
+function toggleThemeMode() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  applyThemeMode(cur === 'light' ? 'dark' : 'light');
+}
+
+const I18N_MAP = {
+  ar: {
+    overview: '📊 نظرة عامة',
+    orders: '📦 الطلبيات والتأكيد',
+    stats: '📈 الإحصائيات',
+    inventory: '🏪 المخزون في المحل',
+    finance: '💰 الحساب المالي',
+    partners: '🤝 شراكة عمل (تيليجرام)',
+    research: '🔎 Product Research',
+    social: '📱 النشر التلقائي (FB & IG)',
+    workers: '👷 العمال والأجور',
+    agents: '🤖 الموظفين الذكيين',
+    settings: '⚙️ الربط والإعدادات'
+  },
+  en: {
+    overview: '📊 Overview',
+    orders: '📦 Orders & Confirmation',
+    stats: '📈 Statistics',
+    inventory: '🏪 Store Inventory',
+    finance: '💰 Finance & Profit',
+    partners: '🤝 Partners (Telegram)',
+    research: '🔎 Product Research',
+    social: '📱 Auto Publish (FB & IG)',
+    workers: '👷 Workers & Wages',
+    agents: '🤖 AI Agents',
+    settings: '⚙️ Settings & Integrations'
+  }
+};
+
+function applyLanguageMode(lang) {
+  const l = lang === 'en' ? 'en' : 'ar';
+  document.documentElement.lang = l;
+  document.documentElement.dir = l === 'en' ? 'ltr' : 'rtl';
+  localStorage.setItem('bz_lang', l);
+  const btn = document.getElementById('langToggleBtn');
+  if (btn) btn.textContent = l === 'en' ? '🇸🇦 عربي' : '🇬🇧 EN';
+  const dict = I18N_MAP[l];
+  Object.keys(dict).forEach((viewKey) => {
+    document.querySelectorAll(`.nav-btn[data-view="${viewKey}"]`).forEach((b) => {
+      const badge = b.querySelector('.nav-badge');
+      if (badge) {
+        b.childNodes.forEach((n) => {
+          if (n.nodeType === 3 && n.textContent.trim()) n.textContent = ` ${dict[viewKey].replace(/^\S+\s*/, '')} `;
+        });
+      } else {
+        b.textContent = dict[viewKey];
+      }
+    });
+  });
+}
+
+function toggleLanguageMode() {
+  const cur = localStorage.getItem('bz_lang') || 'ar';
+  applyLanguageMode(cur === 'en' ? 'ar' : 'en');
+}
+
+applyThemeMode(localStorage.getItem('bz_theme') || 'dark');
+applyLanguageMode(localStorage.getItem('bz_lang') || 'ar');

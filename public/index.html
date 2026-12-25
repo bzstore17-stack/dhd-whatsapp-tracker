@@ -121,6 +121,10 @@
         <div class="status-row"><span><i id="stDhdDot" class="dot"></i> DHD API</span><b id="stDhdTxt">...</b></div>
         <a id="qrLinkSidebar" href="/qr" class="btn btn-sm btn-warn" style="display:none;margin-top:4px;text-align:center">🔑 ربط واتساب (QR)</a>
         <button id="installPwaSidebarBtn" type="button" class="btn btn-sm btn-primary" style="margin-top:6px;width:100%" onclick="installPwa()">📲 تحميل الموقع / التطبيق</button>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button id="themeToggleBtn" type="button" class="btn btn-sm" style="flex:1" onclick="toggleThemeMode()">☀️ نهار</button>
+          <button id="langToggleBtn" type="button" class="btn btn-sm btn-info" style="flex:1" onclick="toggleLanguageMode()">🇬🇧 EN</button>
+        </div>
         <button type="button" class="btn btn-sm btn-warn" style="margin-top:4px;width:100%" onclick="testWorkAlarmNow()">⏰ منبه العمل (09:00 / 10:00)</button>
         <button type="button" class="btn btn-sm" style="margin-top:6px;width:100%" onclick="lockDashboardScreen()">🔒 قفل / تبديل الحساب</button>
       </div>
@@ -259,6 +263,7 @@
             <button type="button" class="chip" data-sh-date="all" onclick="setShDateMode('all', this)">📋 كل الأيام</button>
             <input id="shDatePicker" type="date" class="input" style="max-width:165px;padding:4px 8px;font-size:12px" onchange="setShCustomDate(this.value)" title="اختر يوماً من التقويم">
             <span id="shDateCountInfo" class="badge badge-info" style="margin-right:auto">0 طلبية</span>
+            <span id="shConfirmRateBadge" class="badge badge-green">✅ نسبة التأكيد: 0%</span>
           </div>
           <div id="shopifyFilterChips" class="chip-group">
             <button class="chip active" data-sh-filter="all">الكل (غير المؤكدة)</button>
@@ -1480,6 +1485,7 @@
             <button type="button" class="chip" data-stats-period="year" onclick="setStatsPeriod('year', this)">🗓️ هذه السنة</button>
             <button type="button" class="chip" data-stats-period="today" onclick="setStatsPeriod('today', this)">⚡ اليوم</button>
             <button type="button" class="chip" data-stats-period="all" onclick="setStatsPeriod('all', this)">🌐 الكل</button>
+            <input id="statsDatePicker" type="date" class="input" style="max-width:165px;padding:4px 8px;font-size:12px" onchange="setStatsCustomDate(this.value)" title="نسبة وإحصائيات يوم محدد من التقويم">
           </div>
         </div>
 
