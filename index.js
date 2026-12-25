@@ -1513,21 +1513,17 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             if (order.confirmationStatus === 'sent_to_dhd' && order.dhdTracking) {
                 return sendJson(res, 200, { ok: true, tracking: order.dhdTracking, alreadyConfirmed: true });
             }
-            order.confirmationStatus = 'confirmed';
-            order.confirmedBy = 'الزبون (زر التأكيد)';
-            order.updatedAt = new Date().toISOString();
-            order.history = [...(order.history || []), { at: order.updatedAt, event: 'أكد الزبون الطلبية بالضغط على الزر الأخضر' }];
+            order.confirmationStatus = 'whatsapp_confirmed';
+            order.waConfirmedByCustomer = true;
+            order.waConfirmedAt = new Date().toISOString();
+            order.confirmedBy = 'الزبون (زر التأكيد - بانتظار الاتصال)';
+            order.updatedAt = order.waConfirmedAt;
+            order.history = [...(order.history || []), { at: order.updatedAt, event: 'أكد الزبون الطلبية بالضغط على الزر (بانتظار التأكيد النهائي بالاتصال)' }];
             await db.upsert('shopify_orders', order);
-            if (appSettings.autoSendToDhdOnConfirm) {
-                const dhdRes = await dispatchOrderToDhd(order);
-                return dhdRes.ok
-                    ? sendJson(res, 200, { ok: true, tracking: dhdRes.tracking })
-                    : sendJson(res, 200, { ok: false, message: dhdRes.error || 'تم التأكيد وسيتم رفعها قريباً' });
-            }
             await sendAdminAlert(
-                `${order.isDraft ? '📝 *Draft*\n✅ *تم تأكيد طلبية وإنقاذ طلبية من الـ Draft تم تأكيدها مع الزبون!*' : '✅ *تم تأكيد طلبية من الزبون (زر التأكيد)!*'}\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة في السيستيم* (جاهزة في قسم الطلبيات المؤكدة لإرسالها لـ DHD).`
+                `${order.isDraft ? '📝 *Draft*\n💬 *أكد الزبون طلبية الـ Draft بالزر!*' : '💬 *أكد الزبون الطلبية بالزر!*'}\n\n🛒 الطلب: *${order.shopifyOrderName || order.reference}*\n👤 الزبون: *${order.customerName}* (${order.phone})\n📍 ${order.wilaya} - ${order.commune}\n💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*\n\n📞 الحالة الآن: *مؤكدة بالواتساب (بانتظار التأكيد النهائي بالاتصال لإرسالها لـ DHD)*.`
             ).catch(() => {});
-            return sendJson(res, 200, { ok: true, confirmedOnly: true });
+            return sendJson(res, 200, { ok: true, confirmedOnly: true, whatsappConfirmed: true });
         }
 
         // 🖥️ الواجهة الرئيسية + روابط مختصرة متوافقة مع السابق
@@ -3872,21 +3868,19 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                             if (decision.note) {
                                 pendingOrder.note = [pendingOrder.note, decision.note].filter(Boolean).join(' | ');
                             }
-                            pendingOrder.confirmationStatus = 'confirmed';
-                            pendingOrder.confirmedBy = 'الزبون (واتساب)';
-                            pendingOrder.updatedAt = new Date().toISOString();
-                            pendingOrder.history = [...(pendingOrder.history || []), { at: new Date().toISOString(), event: `أكد الزبون الطلبية عبر الواتساب: "${rawText.slice(0, 60)}"` }];
+                            pendingOrder.confirmationStatus = 'whatsapp_confirmed';
+                            pendingOrder.waConfirmedByCustomer = true;
+                            pendingOrder.waConfirmedAt = new Date().toISOString();
+                            pendingOrder.confirmedBy = 'الزبون (واتساب - بانتظار الاتصال)';
+                            pendingOrder.updatedAt = pendingOrder.waConfirmedAt;
+                            pendingOrder.history = [...(pendingOrder.history || []), { at: pendingOrder.updatedAt, event: `أكد الزبون الطلبية عبر الواتساب (بانتظار التأكيد النهائي): "${rawText.slice(0, 60)}"` }];
                             await db.upsert('shopify_orders', pendingOrder);
 
-                            if (appSettings.autoSendToDhdOnConfirm) {
-                                await dispatchOrderToDhd(pendingOrder);
-                            } else {
-                                const honor = getHonorific(pendingOrder.customerName);
-                                await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك ${honor} *${pendingOrder.customerName}*! تم تأكيد طلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}* بنجاح وراح نجهزوها لك في أقرب وقت. 💚` }, { quoted: msg });
-                                await sendToAdmins(
-                                    `${pendingOrder.isDraft ? '📝 *Draft*\n✅ *تم تأكيد طلبية وإنقاذ طلبية من الـ Draft تم تأكيدها مع الزبون!*' : '✅ *تم تأكيد طلبية من الزبون!*'}\n\n🛒 الطلب: *${pendingOrder.shopifyOrderName || pendingOrder.reference}*\n👤 الزبون: *${pendingOrder.customerName}* (${pendingOrder.phone})\n📍 ${pendingOrder.wilaya} - ${pendingOrder.commune}\n💰 المبلغ: *${Math.round(Number(pendingOrder.totalAmount) || 0).toLocaleString()} دج*\n\n📌 الحالة الآن: *مؤكدة* (لم تُرسل لـ DHD — جاهزة في لوحة التحكم متى أردت إرسالها).`
-                                );
-                            }
+                            const honor = getHonorific(pendingOrder.customerName);
+                            await sock.sendMessage(from, { text: `✅ شكراً لتأكيدك ${honor} *${pendingOrder.customerName}*! تم تسجيل تأكيدك لطلبيتك رقم *${pendingOrder.shopifyOrderName || pendingOrder.reference}*، وسيتواصل معك فريقنا هاتفياً للتأكيد النهائي قبل الشحن. 💚` }, { quoted: msg });
+                            await sendToAdmins(
+                                `${pendingOrder.isDraft ? '📝 *Draft*\n💬 *أكد الزبون طلبية الـ Draft عبر الواتساب!*' : '💬 *أكد الزبون الطلبية عبر الواتساب!*'}\n\n🛒 الطلب: *${pendingOrder.shopifyOrderName || pendingOrder.reference}*\n👤 الزبون: *${pendingOrder.customerName}* (${pendingOrder.phone})\n📍 ${pendingOrder.wilaya} - ${pendingOrder.commune}\n💰 المبلغ: *${Math.round(Number(pendingOrder.totalAmount) || 0).toLocaleString()} دج*\n\n📞 الحالة الآن: *مؤكدة بالواتساب (لم تُرسل لـ DHD — بانتظار التأكيد النهائي بالاتصال في السيستيم)*.`
+                            );
                             continue;
                         }
                         if (decision.intent === 'cancel') {

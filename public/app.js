@@ -3,15 +3,48 @@ const state = {
   dashboard: null,
   ordersTab: 'pending',
   shFilter: 'all',
+  shDateMode: 'today',
+  shDateCustom: '',
   shSearch: '',
   confSearch: '',
   ptFilter: 'in_delivery',
   dhdFilter: 'in_delivery',
   dhdSearch: '',
   invSearch: '',
+  statsPeriod: 'month',
   wilayas: [],
   agentHistory: { accounting: [], tracking: [] }
 };
+
+function getAlgiersYmd(input = new Date()) {
+  try {
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  } catch (e) {
+    return '';
+  }
+}
+
+function setShDateMode(mode, btn) {
+  state.shDateMode = mode;
+  if (mode !== 'custom') {
+    state.shDateCustom = '';
+    const picker = document.getElementById('shDatePicker');
+    if (picker) picker.value = '';
+  }
+  document.querySelectorAll('#shDateBar [data-sh-date]').forEach((b) => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderOrders();
+}
+
+function setShCustomDate(val) {
+  if (!val) return setShDateMode('today', document.querySelector('#shDateBar [data-sh-date="today"]'));
+  state.shDateMode = 'custom';
+  state.shDateCustom = val;
+  document.querySelectorAll('#shDateBar [data-sh-date]').forEach((b) => b.classList.remove('active'));
+  renderOrders();
+}
 
 function switchOrdersTab(tab) {
   state.ordersTab = tab;
@@ -655,8 +688,25 @@ function renderOrders() {
   const shOrders = (state.dashboard.shopifyOrders || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const isConfirmedOrder = (o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd';
 
-  const pendingOrdersAll = shOrders.filter((o) => !isConfirmedOrder(o));
+  const pendingOrdersAllRaw = shOrders.filter((o) => !isConfirmedOrder(o));
+  const todayYmd = getAlgiersYmd(new Date());
+  const yestYmd = getAlgiersYmd(new Date(Date.now() - 86400000));
+  const weekStartYmd = getAlgiersYmd(new Date(Date.now() - 6 * 86400000));
+
+  const pendingOrdersAll = pendingOrdersAllRaw.filter((o) => {
+    if (state.shDateMode === 'all') return true;
+    const oYmd = getAlgiersYmd(o.createdAt || o.updatedAt);
+    if (!oYmd) return state.shDateMode === 'today';
+    if (state.shDateMode === 'today') return oYmd === todayYmd;
+    if (state.shDateMode === 'yesterday') return oYmd === yestYmd;
+    if (state.shDateMode === 'week') return oYmd >= weekStartYmd && oYmd <= todayYmd;
+    if (state.shDateMode === 'custom' && state.shDateCustom) return oYmd === state.shDateCustom;
+    return true;
+  });
+
   const confirmedOrdersAll = shOrders.filter((o) => isConfirmedOrder(o));
+  const dateInfoEl = document.getElementById('shDateCountInfo');
+  if (dateInfoEl) dateInfoEl.textContent = `${pendingOrdersAll.length} طلبية`;
 
   document.getElementById('shopifyCount').textContent = pendingOrdersAll.length;
   if (document.getElementById('tabPendingCount')) document.getElementById('tabPendingCount').textContent = pendingOrdersAll.length;
@@ -673,6 +723,7 @@ function renderOrders() {
 
   const shStatusBadge = {
     pending_confirmation: ['badge-amber', '⏳ بانتظار التأكيد'],
+    whatsapp_confirmed: ['badge-info', '💬 أكدها الزبون (واتساب)'],
     draft_pending: ['badge-purple', '📝 مسودة (Draft)'],
     confirmed: ['badge-blue', '✅ مؤكدة'],
     sent_to_dhd: ['badge-green', '🚚 أُرسلت لـ DHD'],
@@ -704,6 +755,9 @@ function renderOrders() {
         </select>`;
 
       const btns = [
+        o.confirmationStatus === 'whatsapp_confirmed'
+          ? `<button class="btn btn-sm btn-primary" onclick="shopifyAction('${oid}','confirm')" title="تأكيد نهائي بعد الاتصال وإرسالها لـ DHD">✅ تأكيد نهائي ← DHD</button>`
+          : '',
         confirmSelect,
         `<button class="btn btn-sm btn-info" onclick="openWaChatModal('${oid}')" title="محادثة واتساب مباشرة">💬 محادثة</button>`,
         `<button class="btn btn-sm btn-warn" onclick="triggerAiVoiceCall('${oid}', this)" title="مكالمة ذكاء اصطناعي للتأكيد">📞 مكالمة AI</button>`,
@@ -1378,7 +1432,7 @@ function renderSettingsAndBlacklist() {
 function applyRolePermissions() {
   const role = state.dashboard?.userRole || 'admin';
   const isStaffOnly = role === 'confirm_only' || role === 'tracking_only';
-  ['overview', 'inventory', 'finance', 'partners', 'research', 'social', 'workers', 'agents', 'settings'].forEach((v) => {
+  ['overview', 'stats', 'inventory', 'finance', 'partners', 'research', 'social', 'workers', 'agents', 'settings'].forEach((v) => {
     document.querySelectorAll(`[data-view="${v}"]`).forEach((btn) => {
       if (v === 'overview' || v === 'agents') {
         btn.style.display = isStaffOnly ? 'none' : '';
@@ -1486,6 +1540,7 @@ function renderAll() {
   applyRolePermissions();
   renderStatus();
   renderOverview();
+  renderStatsView();
   renderOrders();
   renderInventory();
   renderFinance();
@@ -3502,5 +3557,208 @@ async function sendSaturdayApologyNow(btn) {
     toast(e.message, true);
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+function setStatsPeriod(period, btn) {
+  state.statsPeriod = period;
+  document.querySelectorAll('#statsPeriodChips .chip').forEach((c) => c.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderStatsView();
+}
+
+function inStatsPeriod(dtStr, period) {
+  if (period === 'all') return true;
+  const ymd = getAlgiersYmd(dtStr || new Date());
+  if (!ymd) return false;
+  const today = getAlgiersYmd(new Date());
+  if (period === 'today') return ymd === today;
+  if (period === 'month') return ymd.slice(0, 7) === today.slice(0, 7);
+  if (period === 'year') return ymd.slice(0, 4) === today.slice(0, 4);
+  return true;
+}
+
+function renderStatsView() {
+  const dash = state.dashboard;
+  const kpiGrid = document.getElementById('statsKpiGrid');
+  if (!dash || !kpiGrid) return;
+
+  const period = state.statsPeriod || 'month';
+  const dhdOrders = (dash.dhdOrders || []).filter((o) => inStatsPeriod(o.norm?.updatedAt || o.created_at || o.updated_at, period));
+  const shOrders = (dash.shopifyOrders || []).filter((o) => inStatsPeriod(o.createdAt || o.updatedAt, period));
+
+  let delivered = 0;
+  let returned = 0;
+  let inTransit = 0;
+  const wilayaMap = new Map();
+
+  for (const o of dhdOrders) {
+    const n = o.norm || {};
+    const wName = n.wilayaName || 'غير محددة';
+    if (!wilayaMap.has(wName)) wilayaMap.set(wName, { name: wName, total: 0, del: 0, ret: 0 });
+    const w = wilayaMap.get(wName);
+    w.total += 1;
+    if (n.isDelivered) {
+      delivered += 1;
+      w.del += 1;
+    } else if (n.isReturn || n.isCancelled) {
+      returned += 1;
+      w.ret += 1;
+    } else {
+      inTransit += 1;
+    }
+  }
+
+  const totalDhd = dhdOrders.length;
+  const doneTotal = delivered + returned;
+  const delPct = doneTotal > 0 ? Math.round((delivered / doneTotal) * 100) : 0;
+  const retPct = doneTotal > 0 ? Math.round((returned / doneTotal) * 100) : 0;
+
+  let totalPieces = 0;
+  for (const o of shOrders) {
+    if (o.confirmationStatus === 'sent_to_dhd' || o.confirmationStatus === 'confirmed') {
+      const q = (o.items || []).reduce((s, i) => s + (Number(i.qty) || 1), 0);
+      totalPieces += q || 1;
+    }
+  }
+  if (totalPieces < totalDhd) totalPieces = totalDhd;
+
+  const stockInDzd = (dash.stockMovements || [])
+    .filter((m) => (m.type === 'in' || m.type === 'purchase') && inStatsPeriod(m.createdAt || m.date, period))
+    .reduce((s, m) => s + (Number(m.totalCost) || (Number(m.qty) || 0) * (Number(m.unitCost) || 0)), 0);
+
+  const adsFiltered = (dash.adCampaigns || []).filter((a) => inStatsPeriod(a.createdAt || a.date, period));
+  const adsUsd = adsFiltered.reduce((s, a) => s + (Number(a.spendUsd) || Number(a.amountUsd) || 0), 0);
+  const adsDzd = adsFiltered.reduce((s, a) => s + (Number(a.spendDzd) || Number(a.amountDzd) || 0), 0);
+
+  const wagesDzd = (dash.workerLogs || [])
+    .filter((l) => inStatsPeriod(l.date || l.createdAt, period))
+    .reduce((s, l) => s + (Number(l.amountPaid ?? l.amount) || 0), 0);
+
+  kpiGrid.innerHTML = `
+    <div class="kpi"><div class="kpi-label">📦 إجمالي الحبات المرسلة</div><div class="kpi-val text-blue">${totalPieces.toLocaleString()} حبة</div><div class="kpi-sub">من أصل ${totalDhd} طرد في DHD</div></div>
+    <div class="kpi"><div class="kpi-label">✅ نسبة التوصيلات التامة</div><div class="kpi-val text-green">${delPct}%</div><div class="kpi-sub">${delivered} طرد مُسلّم</div></div>
+    <div class="kpi"><div class="kpi-label">🚨 نسبة الطرود المرجعة</div><div class="kpi-val text-red">${retPct}%</div><div class="kpi-sub">${returned} طرد روتور</div></div>
+    <div class="kpi"><div class="kpi-label">🏭 مشتريات السلعة</div><div class="kpi-val">${fmtMoney(stockInDzd)}</div><div class="kpi-sub">حركات دخول المخزون للفترة</div></div>
+    <div class="kpi"><div class="kpi-label">💵 مصاريف الإعلانات (دولار)</div><div class="kpi-val text-amber">$${adsUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div><div class="kpi-sub">${fmtMoney(adsDzd)}</div></div>
+    <div class="kpi"><div class="kpi-label">👷 أجور العمال المدفوعة</div><div class="kpi-val">${fmtMoney(wagesDzd)}</div><div class="kpi-sub">حسب سجل العمال والأجور</div></div>
+  `;
+
+  // Donut Chart
+  const dCanvas = document.getElementById('statsDonutCanvas');
+  if (dCanvas && dCanvas.getContext) {
+    const ctx = dCanvas.getContext('2d');
+    const W = dCanvas.width, H = dCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const cx = W / 2, cy = H / 2, r = 104, inner = 54;
+    const slices = [
+      { label: 'التوصيلات التامة', val: delivered, color: '#2dd4bf' },
+      { label: 'الطرود المرجعة', val: returned, color: '#fb7185' },
+      { label: 'الطرود الجارية', val: inTransit, color: '#3b82f6' }
+    ];
+    const sumAll = slices.reduce((s, x) => s + x.val, 0);
+    if (sumAll === 0) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = r - inner;
+      ctx.stroke();
+    } else {
+      let ang = -Math.PI / 2;
+      slices.forEach((s) => {
+        if (s.val <= 0) return;
+        const sweep = (s.val / sumAll) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, ang, ang + sweep);
+        ctx.closePath();
+        ctx.fillStyle = s.color;
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ang += sweep;
+      });
+      ctx.beginPath();
+      ctx.arc(cx, cy, inner, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 24px Tahoma, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${delPct}%`, cx, cy - 8);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '12px Tahoma, sans-serif';
+    ctx.fillText('نسبة التسليم', cx, cy + 16);
+
+    const legEl = document.getElementById('statsDonutLegend');
+    if (legEl) {
+      legEl.innerHTML = slices.map((s) => {
+        const pct = sumAll > 0 ? Math.round((s.val / sumAll) * 100) : 0;
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid var(--border)">
+          <span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${s.color};margin-left:6px"></i>${s.label}</span>
+          <b>${s.val} (${pct}%)</b>
+        </div>`;
+      }).join('');
+    }
+  }
+
+  // Top 5 Wilayas Bar Chart
+  const wCanvas = document.getElementById('statsWilayaCanvas');
+  if (wCanvas && wCanvas.getContext) {
+    const ctx = wCanvas.getContext('2d');
+    const W = wCanvas.width, H = wCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const top5 = Array.from(wilayaMap.values()).sort((a, b) => b.total - a.total).slice(0, 5);
+    if (top5.length === 0) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '15px Tahoma, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('لا توجد بيانات ولايات في هذه الفترة', W / 2, H / 2);
+      return;
+    }
+    const padL = 44, padR = 16, padT = 20, padB = 46;
+    const chartW = W - padL - padR;
+    const chartH = H - padT - padB;
+    const maxVal = Math.max(5, ...top5.map((x) => x.total));
+
+    ctx.strokeStyle = 'rgba(148,163,184,0.2)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (chartH / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      const val = Math.round(maxVal * (1 - i / 4));
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '11px Tahoma, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(String(val), padL - 6, y + 4);
+    }
+
+    const groupW = chartW / top5.length;
+    const barW = Math.min(22, (groupW - 18) / 3);
+    top5.forEach((w, idx) => {
+      const gx = padL + idx * groupW + (groupW - barW * 3 - 8) / 2;
+      const bars = [
+        { v: w.total, c: '#3b82f6' },
+        { v: w.del, c: '#2dd4bf' },
+        { v: w.ret, c: '#fb7185' }
+      ];
+      bars.forEach((b, bi) => {
+        const bh = (b.v / maxVal) * chartH;
+        const bx = gx + bi * (barW + 4);
+        const by = padT + chartH - bh;
+        ctx.fillStyle = b.c;
+        ctx.fillRect(bx, by, barW, bh);
+      });
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 12px Tahoma, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(w.name.slice(0, 12), padL + idx * groupW + groupW / 2, H - 18);
+    });
   }
 }
