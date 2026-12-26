@@ -402,33 +402,38 @@ async function handleIncomingShopifyOrder(order, sendWaOverride = null) {
 
 function scheduleDraftFollowUpChecks(draftId) {
     if (!draftId) return;
-    // الانتظار 10 دقائق كاملة قبل إرسال أي رسالة للزبون أو تنبيه للأدمن
-    setTimeout(async () => {
-        try {
-            const ord = await db.get('shopify_orders', draftId);
-            if (!ord || ord.confirmationStatus !== 'draft_pending' || ord.lastConfirmSentAt || ord.draftFollowUpSentAt) return;
+    setTimeout(() => { processDueDraftOrders().catch(() => {}); }, 10 * 60 * 1000 + 2000);
+}
 
-            // تحقق إذا أكمل الزبون طلبية حقيقية خلال الـ 10 دقائق
+async function processDueDraftOrders() {
+    try {
+        const allOrders = await db.list('shopify_orders');
+        const now = Date.now();
+        const dueDrafts = allOrders.filter((ord) =>
+            ord &&
+            ord.confirmationStatus === 'draft_pending' &&
+            !ord.lastConfirmSentAt &&
+            !ord.draftFollowUpSentAt &&
+            ord.phone &&
+            (now - new Date(ord.createdAt || ord.updatedAt || now).getTime()) >= 10 * 60 * 1000
+        );
+        for (const ord of dueDrafts) {
             const phoneNorm = db.normalizePhoneDigits(ord.phone);
-            if (phoneNorm) {
-                const allOrders = await db.list('shopify_orders');
-                const draftTs = new Date(ord.createdAt || 0).getTime();
-                const completedReal = allOrders.find((o) =>
-                    !o.isDraft &&
-                    db.normalizePhoneDigits(o.phone) === phoneNorm &&
-                    new Date(o.createdAt || 0).getTime() >= draftTs - 5 * 60 * 1000
-                );
-                if (completedReal) {
-                    ord.confirmationStatus = 'cancelled';
-                    ord.note = [ord.note, 'أكمل الزبون الطلبية الحقيقية خلال 10 دقائق'].filter(Boolean).join(' | ');
-                    ord.updatedAt = new Date().toISOString();
-                    await db.upsert('shopify_orders', ord);
-                    return;
-                }
+            const draftTs = new Date(ord.createdAt || 0).getTime();
+            const completedReal = phoneNorm && allOrders.find((o) =>
+                !o.isDraft &&
+                db.normalizePhoneDigits(o.phone) === phoneNorm &&
+                new Date(o.createdAt || 0).getTime() >= draftTs - 5 * 60 * 1000
+            );
+            if (completedReal) {
+                ord.confirmationStatus = 'cancelled';
+                ord.note = [ord.note, 'أكمل الزبون الطلبية الحقيقية خلال 10 دقائق'].filter(Boolean).join(' | ');
+                ord.updatedAt = new Date().toISOString();
+                await db.upsert('shopify_orders', ord);
+                continue;
             }
-
             let followSent = false;
-            if (appSettings.autoRecoverDrafts !== false && isConnected && ord.phone) {
+            if (appSettings.autoRecoverDrafts !== false && isConnected) {
                 const waId = formatWhatsAppNumber(ord.phone);
                 if (waId) {
                     try {
@@ -441,14 +446,17 @@ function scheduleDraftFollowUpChecks(draftId) {
                     } catch (e) {}
                 }
             }
-
-            await sendToAdmins(
-                `📝 *Draft — مرّت 10 دقائق والزبون لم يكمل الطلبية*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة تأكيد الطلبية للزبون الآن (بعد 10 دقائق).' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
-            ).catch(() => {});
-        } catch (e) {
-            console.error('⚠️ خطأ في فحص Draft بعد 10 دقائق:', e.message);
+            if (!ord.draftAdminAlertedAt) {
+                ord.draftAdminAlertedAt = new Date().toISOString();
+                await db.upsert('shopify_orders', ord);
+                await sendToAdmins(
+                    `📝 *Draft — مرّت 10 دقائق والزبون لم يكمل الطلبية*\n\n📦 الرقم: *${ord.shopifyOrderName || ord.reference}*\n👤 الزبون: *${ord.customerName}* (${ord.phone || 'بدون رقم'})\n📍 ${ord.wilaya} - ${ord.commune}\n💰 المبلغ: *${Math.round(Number(ord.totalAmount) || 0).toLocaleString()} دج*\n${followSent ? '📨 تم إرسال رسالة تأكيد الطلبية للزبون الآن (بعد 10 دقائق).' : '⏳ بانتظار المراجعة أو الاتصال بالزبون.'}`
+                ).catch(() => {});
+            }
         }
-    }, 10 * 60 * 1000);
+    } catch (e) {
+        console.error('⚠️ خطأ في فحص Draft المجدولة:', e.message);
+    }
 }
 
 async function handleIncomingDraftOrder(draftPayload) {
@@ -4193,13 +4201,19 @@ async function checkAndNotifyOrders() {
     cachedOrders = orders;
     console.log(`📦 إجمالي الطلبيات: ${cachedOrders.length}`);
 
-    // جلب تفاصيل الموصل ومكتب الولاية للطلبيات قيد التوصيل / في المركز / لم يرد
-    const activeToEnrich = cachedOrders.filter((o) => {
-        const nn = dhd.normalizeDhdStatus(o);
-        return nn.isInDelivery || nn.isTentative || nn.isAtHub;
-    }).slice(0, 45);
-    if (activeToEnrich.length > 0) {
-        await Promise.all(activeToEnrich.map((o) => dhd.fetchTrackingInfo(o.tracking, config).catch(() => null)));
+    // جلب تفاصيل الموصل ومكتب الولاية: الأولوية القصوى لطلبيات "قيد التوصيل" ثم "لم يرد" ثم "في المركز" (حتى 60 طلبية)
+    const activeToEnrich = cachedOrders
+        .map((o) => ({ o, nn: dhd.normalizeDhdStatus(o) }))
+        .filter((x) => x.nn.isInDelivery || x.nn.isTentative || x.nn.isAtHub)
+        .sort((a, b) => {
+            const rank = (nn) => nn.isInDelivery ? 0 : (nn.isTentative ? 1 : 2);
+            return rank(a.nn) - rank(b.nn);
+        })
+        .slice(0, 60)
+        .map((x) => x.o);
+    for (let i = 0; i < activeToEnrich.length; i += 15) {
+        const chunk = activeToEnrich.slice(i, i + 15);
+        await Promise.all(chunk.map((o) => dhd.fetchTrackingInfo(o.tracking, config).catch(() => null)));
     }
 
     // مطابقة تلقائية: إذا حُذفت طلبية من DHD تُحذف أوتوماتيكياً من الطلبيات المؤكدة في السيستيم
@@ -4605,7 +4619,13 @@ async function bootstrap() {
     if (initialOrders) {
         cachedOrders = initialOrders;
         console.log(`📦 تم تحميل ${cachedOrders.length} طلبية من DHD للوحة التحكم.`);
+        const initialInDelivery = cachedOrders.filter((o) => dhd.normalizeDhdStatus(o).isInDelivery).slice(0, 25);
+        if (initialInDelivery.length > 0) {
+            Promise.all(initialInDelivery.map((o) => dhd.fetchTrackingInfo(o.tracking, config).catch(() => null))).catch(() => {});
+        }
     }
+    setInterval(() => { processDueDraftOrders().catch(() => {}); }, 60 * 1000);
+    processDueDraftOrders().catch(() => {});
     const tgTok = telegramBot.getTelegramToken(appSettings, config);
     if (tgTok) {
         await telegramBot.initTelegramWebhook(tgTok, getPublicBaseUrl());
