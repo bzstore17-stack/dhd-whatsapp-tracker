@@ -637,6 +637,7 @@ function renderOverview() {
     <div class="pipe-step"><span class="pipe-num text-red">${orders.returned + orders.cancelled}</span><span class="pipe-lbl">روتور / ملغاة</span></div>
   `;
   renderOverviewWaveChart();
+  renderAuroraProgressRings();
 
   const bars = [
     ['المبيعات المسلمة', revenue.delivered, '#22c55e'],
@@ -980,6 +981,7 @@ function renderOrders() {
   }
 
   const dhdList = state.dashboard.dhdOrders || [];
+  renderDhdJourneyCards(dhdList);
   document.getElementById('dhdCount').textContent = dhdList.length;
   if (document.getElementById('tabTrackingCount')) {
     document.getElementById('tabTrackingCount').textContent = Math.max(sentOrders.length, dhdList.length);
@@ -4013,4 +4015,84 @@ function renderOverviewWaveChart() {
 
   if (waveRafId) cancelAnimationFrame(waveRafId);
   draw();
+}
+
+function renderAuroraProgressRings() {
+  const box = document.getElementById('auroraRingsGrid');
+  if (!box || !state.dashboard) return;
+  const shOrders = state.dashboard.shopifyOrders || [];
+  const isConf = (o) => o.confirmationStatus === 'confirmed' || o.confirmationStatus === 'sent_to_dhd';
+  const confRate = shOrders.length > 0 ? Math.round((shOrders.filter(isConf).length / shOrders.length) * 100) : 0;
+  const delRate = Math.round(Number(state.dashboard.summary?.orders?.deliveryRate) || 0);
+  const retRate = Math.round(Number(state.dashboard.summary?.orders?.returnRate) || 0);
+
+  const C = 2 * Math.PI * 28; // r = 28
+  const makeRing = (label, pct, strokeColor, sub) => {
+    const offset = C - (Math.min(100, Math.max(0, pct)) / 100) * C;
+    return `<div class="ring-card">
+      <svg class="ring-svg" viewBox="0 0 72 72">
+        <circle class="ring-bg" cx="36" cy="36" r="28"></circle>
+        <circle class="ring-fg" cx="36" cy="36" r="28" stroke="${strokeColor}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${C.toFixed(1)}" data-target-offset="${offset.toFixed(1)}"></circle>
+      </svg>
+      <div>
+        <div style="font-size:12px;color:var(--muted)">${label}</div>
+        <div style="font-size:24px;font-weight:800;color:#e0f2fe">${pct}%</div>
+        <div style="font-size:11px;color:var(--muted)">${sub}</div>
+      </div>
+    </div>`;
+  };
+
+  box.innerHTML = [
+    makeRing('✅ نسبة تأكيد الطلبيات', confRate, '#38bdf8', `${shOrders.filter(isConf).length} من ${shOrders.length} طلبية`),
+    makeRing('🚚 نسبة التسليم الناجح', delRate, '#2dd4bf', `${state.dashboard.summary?.orders?.delivered || 0} طرد مسلّم`),
+    makeRing('🚨 نسبة الروتور', retRate, '#fb7185', `${state.dashboard.summary?.orders?.returned || 0} طرد مرجع`)
+  ].join('');
+
+  requestAnimationFrame(() => {
+    box.querySelectorAll('.ring-fg[data-target-offset]').forEach((el) => {
+      el.style.strokeDashoffset = el.getAttribute('data-target-offset');
+    });
+  });
+}
+
+function renderDhdJourneyCards(dhdList) {
+  const box = document.getElementById('dhdJourneyCards');
+  if (!box) return;
+  const active = (dhdList || [])
+    .filter((o) => !o.norm?.isDelivered && !o.norm?.isReturn && !o.norm?.isCancelled)
+    .sort((a, b) => (b.norm?.isInDelivery ? 1 : 0) - (a.norm?.isInDelivery ? 1 : 0))
+    .slice(0, 6);
+
+  if (active.length === 0) {
+    box.innerHTML = '<div class="empty">لا توجد طرود نشطة في الطريق حالياً.</div>';
+    return;
+  }
+
+  box.innerHTML = active.map((o) => {
+    const n = o.norm || {};
+    const stepIdx = n.isInDelivery ? 3 : (n.isAtHub ? 2 : (n.isToWilaya ? 1 : 0));
+    const steps = ['تحضير', 'للوِلاية', 'بالمكتب', 'مع الليفرور', 'تسليم'];
+    const stepsHtml = steps.map((lbl, idx) => {
+      const cls = idx < stepIdx ? 'done' : (idx === stepIdx ? 'active' : '');
+      return `<div class="dhd-step ${cls}">${lbl}</div>`;
+    }).join('');
+    const drvBadge = o.driverPhone
+      ? `<a href="tel:${esc(o.driverPhone)}" class="driver-pill">📞 رقم الليفرور: <span dir="ltr">${esc(o.driverPhone)}</span>${o.driverName ? ` (${esc(o.driverName)})` : ''}</a>`
+      : (o.officePhone
+        ? `<a href="tel:${esc(o.officePhone)}" class="driver-pill">🏢 المكتب: <span dir="ltr">${esc(o.officePhone)}</span></a>`
+        : `<span class="driver-pill" style="opacity:0.75">🚗 الليفرور: قيد التعيين في DHD</span>`);
+
+    return `<div class="dhd-journey-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <b><span class="sky-pulse-dot"></span>${esc(n.name || 'زبون')}</b>
+        <code style="font-size:11px">${esc(n.tracking)}</code>
+      </div>
+      <div style="font-size:12px;color:var(--muted)">📍 ${esc(n.wilayaName)} • 💰 <b>${fmtMoney(n.amount)}</b></div>
+      <div class="dhd-steps">${stepsHtml}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        ${drvBadge}
+        <a href="tel:${esc(n.phone)}" class="btn btn-sm btn-info">📞 الزبون</a>
+      </div>
+    </div>`;
+  }).join('');
 }
