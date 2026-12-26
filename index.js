@@ -3660,7 +3660,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                             cur.lastRepliedAt = Date.now();
                             cur.count = 0;
                             waCallTracker.set(caller, cur);
-                            await sendWhatsAppMessage(caller, `مرحباً 👋\nزينو مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله.\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
+                            await sendWhatsAppMessage(caller, `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
                         }, 18000);
                     }
                 } else if ((st === 'timeout' || st === 'reject') && !rec.answered) {
@@ -3668,7 +3668,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                         rec.lastRepliedAt = now;
                         rec.count = 0;
                         waCallTracker.set(caller, rec);
-                        await sendWhatsAppMessage(caller, `مرحباً 👋\nزينو مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله.\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
+                        await sendWhatsAppMessage(caller, `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
                     }
                 }
             } catch (e) {}
@@ -3701,7 +3701,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                         waBusyLastSent.set(from, Date.now());
                         await sendWhatsAppMessage(
                             from,
-                            `مرحباً 👋\nزينو مشغول الآن، تم استلام رسالتك وسيتواصل معك في أقرب وقت إن شاء الله.\nشكراً لتفهمك 💚 (${getStoreName()})`
+                            `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`
                         ).catch(() => {});
                     }, 30 * 60 * 1000);
                     waUnansweredTimers.set(from, timerId);
