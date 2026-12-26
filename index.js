@@ -3629,6 +3629,52 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
         }
     });
 
+    // 📞 الرد التلقائي على مكالمات الواتساب (بعد مكالمتين أو عدم الرد) + مؤقت 30 دقيقة للرسائل غير المجاب عليها
+    const waCallTracker = new Map();
+    const waUnansweredTimers = new Map();
+    const waBusyLastSent = new Map();
+
+    sock.ev.on('call', async (calls) => {
+        if (!Array.isArray(calls)) return;
+        for (const c of calls) {
+            try {
+                const caller = c?.from || c?.chatId;
+                if (!caller || caller.endsWith('@g.us') || c?.isGroup) continue;
+                const st = String(c?.status || '').toLowerCase();
+                const now = Date.now();
+                const rec = waCallTracker.get(caller) || { count: 0, lastCallAt: 0, lastRepliedAt: 0, answered: false };
+                if (st === 'accept') {
+                    rec.answered = true;
+                    waCallTracker.set(caller, rec);
+                    continue;
+                }
+                if (st === 'offer') {
+                    rec.count = (now - rec.lastCallAt > 20 * 60 * 1000) ? 1 : (rec.count + 1);
+                    rec.lastCallAt = now;
+                    rec.answered = false;
+                    waCallTracker.set(caller, rec);
+                    if (rec.count >= 2 && (now - rec.lastRepliedAt > 30 * 60 * 1000)) {
+                        setTimeout(async () => {
+                            const cur = waCallTracker.get(caller);
+                            if (!cur || cur.answered || (Date.now() - cur.lastRepliedAt <= 30 * 60 * 1000)) return;
+                            cur.lastRepliedAt = Date.now();
+                            cur.count = 0;
+                            waCallTracker.set(caller, cur);
+                            await sendWhatsAppMessage(caller, `مرحباً 👋\nزينو مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله.\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
+                        }, 18000);
+                    }
+                } else if ((st === 'timeout' || st === 'reject') && !rec.answered) {
+                    if (rec.count >= 2 && (now - rec.lastRepliedAt > 30 * 60 * 1000)) {
+                        rec.lastRepliedAt = now;
+                        rec.count = 0;
+                        waCallTracker.set(caller, rec);
+                        await sendWhatsAppMessage(caller, `مرحباً 👋\nزينو مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله.\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
+                    }
+                }
+            } catch (e) {}
+        }
+    });
+
     // 💬 معالجة رسائل الواتساب (أوامر الأدمن + تأكيد طلبيات Shopify + تتبع + الذكاء الاصطناعي + فوكال)
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return;
@@ -3637,6 +3683,29 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                 if (!msg.message) continue;
                 const from = msg.key.remoteJid;
                 if (!from || from.endsWith('@g.us')) continue;
+
+                // إذا ردّ زينو بنفسه، ألغِ مؤقت الـ 30 دقيقة فوراً
+                if (msg.key.fromMe) {
+                    const pendingT = waUnansweredTimers.get(from);
+                    if (pendingT) {
+                        clearTimeout(pendingT);
+                        waUnansweredTimers.delete(from);
+                    }
+                } else {
+                    const prevT = waUnansweredTimers.get(from);
+                    if (prevT) clearTimeout(prevT);
+                    const timerId = setTimeout(async () => {
+                        waUnansweredTimers.delete(from);
+                        const lastBusy = waBusyLastSent.get(from) || 0;
+                        if (Date.now() - lastBusy < 2 * 60 * 60 * 1000) return;
+                        waBusyLastSent.set(from, Date.now());
+                        await sendWhatsAppMessage(
+                            from,
+                            `مرحباً 👋\nزينو مشغول الآن، تم استلام رسالتك وسيتواصل معك في أقرب وقت إن شاء الله.\nشكراً لتفهمك 💚 (${getStoreName()})`
+                        ).catch(() => {});
+                    }, 30 * 60 * 1000);
+                    waUnansweredTimers.set(from, timerId);
+                }
 
                 const rawText =
                     msg.message.conversation ||
