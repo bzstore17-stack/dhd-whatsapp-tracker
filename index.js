@@ -3629,7 +3629,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
         }
     });
 
-    // 📞 الرد التلقائي على مكالمات الواتساب (بعد مكالمتين أو عدم الرد) + مؤقت 30 دقيقة للرسائل غير المجاب عليها
+    // 📞 الرد التلقائي على مكالمات الواتساب (عند الاتصال مرتين يبعث فوراً) + مؤقت 5 دقائق للرسائل غير المجاب عليها
     const waCallTracker = new Map();
     const waUnansweredTimers = new Map();
     const waBusyLastSent = new Map();
@@ -3654,14 +3654,10 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                     rec.answered = false;
                     waCallTracker.set(caller, rec);
                     if (rec.count >= 2 && (now - rec.lastRepliedAt > 30 * 60 * 1000)) {
-                        setTimeout(async () => {
-                            const cur = waCallTracker.get(caller);
-                            if (!cur || cur.answered || (Date.now() - cur.lastRepliedAt <= 30 * 60 * 1000)) return;
-                            cur.lastRepliedAt = Date.now();
-                            cur.count = 0;
-                            waCallTracker.set(caller, cur);
-                            await sendWhatsAppMessage(caller, `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
-                        }, 18000);
+                        rec.lastRepliedAt = now;
+                        rec.count = 0;
+                        waCallTracker.set(caller, rec);
+                        await sendWhatsAppMessage(caller, `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`).catch(() => {});
                     }
                 } else if ((st === 'timeout' || st === 'reject') && !rec.answered) {
                     if (rec.count >= 2 && (now - rec.lastRepliedAt > 30 * 60 * 1000)) {
@@ -3684,7 +3680,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                 const from = msg.key.remoteJid;
                 if (!from || from.endsWith('@g.us')) continue;
 
-                // إذا ردّ زينو بنفسه، ألغِ مؤقت الـ 30 دقيقة فوراً
+                // إذا ردّ مسؤول المحل بنفسه، ألغِ مؤقت الـ 5 دقائق فوراً
                 if (msg.key.fromMe) {
                     const pendingT = waUnansweredTimers.get(from);
                     if (pendingT) {
@@ -3703,7 +3699,7 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                             from,
                             `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`
                         ).catch(() => {});
-                    }, 30 * 60 * 1000);
+                    }, 5 * 60 * 1000);
                     waUnansweredTimers.set(from, timerId);
                 }
 
