@@ -1627,6 +1627,13 @@
             <label>كلمات مطابقة في Shopify (بفاصلة)</label>
             <input id="prodMatch" class="input" placeholder="الرف العمودي, raf">
           </div>
+          <div class="field full">
+            <label>صورة المنتج (رابط أو اختيار صورة من الجهاز)</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="prodImageUrl" class="input" placeholder="https://... أو اختر صورة" dir="ltr" style="flex:1;min-width:180px">
+              <input id="prodImageFile" type="file" accept="image/*" style="max-width:200px;font-size:12px" onchange="handleProdImageFile(this)">
+            </div>
+          </div>
           <div class="field">
             <label>سعر الشراء / رأس المال (دج) *</label>
             <input id="prodCost" type="number" min="0" required class="input" placeholder="1800">
@@ -2010,7 +2017,8 @@
             <label>النوع</label>
             <select id="plType" class="input">
               <option value="transfer">🤝 تسليم/إرسال مال بين الشركاء</option>
-              <option value="usd_purchase">💵 شراء دولار / إعلانات</option>
+              <option value="usd_purchase">💵 شراء دولار (إضافة لرصيد الدولار)</option>
+              <option value="usd_spend">💸 صرف دولار (إعلانات / مصاريف)</option>
               <option value="expense">💸 مصاريف ومشتريات شغل</option>
               <option value="capital_in">🏦 إيداع رأس مال</option>
               <option value="withdrawal">📤 سحب شريك</option>

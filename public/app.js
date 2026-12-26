@@ -787,10 +787,10 @@ function renderOrders() {
 
       return `<tr>
         <td><input type="checkbox" class="ord-select-cb" value="${oid}" onchange="updateBulkSelectionBar()"></td>
-        <td><b>${esc(o.shopifyOrderName || o.reference)}</b>${o.isDraft ? '<div class="badge badge-purple" style="font-size:10px;margin-top:3px">Draft</div>' : ''}${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
+        <td><b>${esc(o.shopifyOrderName || o.reference)}</b><div class="text-muted" style="font-size:11px;margin-top:2px">🕒 ${fmtDate(o.createdAt)}</div>${o.isDraft ? '<div class="badge badge-purple" style="font-size:10px;margin-top:3px">Draft</div>' : ''}${o.isTest ? '<div class="text-muted" style="font-size:10px">تجريبية</div>' : ''}</td>
         <td>
           <b>${esc(o.customerName)}</b>
-          <div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div>
+          <div dir="ltr" style="font-size:12.5px;text-align:right;margin-top:2px"><a href="tel:${esc(o.phone)}" style="color:#4ade80;font-weight:700;text-decoration:none">📞 ${esc(o.phone)}</a></div>
           ${riskBadge}${dupBadge}${noWaBadge}
         </td>
         <td>
@@ -855,8 +855,8 @@ function renderOrders() {
         acts.push(`<button class="btn btn-sm" onclick="openOrderHistoryModal('${oid}')" title="السجل">📜</button>`);
         acts.push(`<button class="btn btn-sm btn-danger" onclick="shopifyAction('${oid}','delete')" title="حذف الطلبية">🗑️</button>`);
         return `<tr>
-          <td><b>${esc(o.shopifyOrderName || o.reference)}</b></td>
-          <td><b>${esc(o.customerName)}</b><div class="text-muted" dir="ltr" style="font-size:12px;text-align:right">${esc(o.phone)}</div></td>
+          <td><b>${esc(o.shopifyOrderName || o.reference)}</b><div class="text-muted" style="font-size:11px;margin-top:2px">🕒 ${fmtDate(o.createdAt)}</div></td>
+          <td><b>${esc(o.customerName)}</b><div dir="ltr" style="font-size:12.5px;text-align:right;margin-top:2px"><a href="tel:${esc(o.phone)}" style="color:#4ade80;font-weight:700;text-decoration:none">📞 ${esc(o.phone)}</a></div></td>
           <td>${esc(o.wilaya)}<div class="text-muted" style="font-size:12px">${esc(o.commune)} • ${o.stopDesk ? 'مكتب' : 'منزل'}</div></td>
           <td>${itemsStr}</td>
           <td><b>${fmtMoney(o.totalAmount)}</b></td>
@@ -950,8 +950,8 @@ function renderOrders() {
         const sched = o.deliverySchedule || o.customStatusNote || '';
         const dl = o.dhdLive || {};
         const drvInfo = (dl.driverPhone || dl.driverName)
-          ? `<div style="margin-top:4px;font-size:11.5px;color:#38bdf8">🚗 <b>الموصل:</b> ${esc(dl.driverName || 'المندوب')} ${dl.driverPhone ? `<a href="tel:${esc(dl.driverPhone)}" dir="ltr" style="color:#4ade80;font-weight:700">${esc(dl.driverPhone)}</a>` : ''}</div>`
-          : '';
+          ? `<div style="margin-top:4px;font-size:11.5px;color:#38bdf8">🚗 <b>رقم الليفرور:</b> ${esc(dl.driverName || 'المندوب')} ${dl.driverPhone ? `<a href="tel:${esc(dl.driverPhone)}" dir="ltr" style="color:#4ade80;font-weight:700">${esc(dl.driverPhone)}</a>` : '<span class="text-muted">(غير مسجل في DHD)</span>'}</div>`
+          : (dl.isInDelivery ? `<div style="margin-top:4px;font-size:11px;color:#94a3b8">🚗 <b>رقم الليفرور:</b> لم يُدرج في DHD بعد</div>` : '');
         const offInfo = (dl.officePhone || dl.officeName)
           ? `<div style="margin-top:2px;font-size:11.5px;color:#fbbf24">🏢 <b>المكتب:</b> ${esc(dl.officeName || 'مكتب DHD')} ${dl.officePhone ? `<a href="tel:${esc(dl.officePhone)}" dir="ltr" style="color:#fde68a;font-weight:700">${esc(dl.officePhone)}</a>` : ''}</div>`
           : '';
@@ -999,8 +999,8 @@ function renderOrders() {
     : dhdFiltered.map((o) => {
       const n = o.norm;
       const drvLine = (o.driverPhone || o.driverName)
-        ? `<div style="margin-top:3px;font-size:11.5px;color:#38bdf8">🚗 <b>الموصل:</b> ${esc(o.driverName || 'المندوب')} ${o.driverPhone ? `<a href="tel:${esc(o.driverPhone)}" dir="ltr" style="color:#4ade80;font-weight:700">${esc(o.driverPhone)}</a>` : ''}</div>`
-        : '';
+        ? `<div style="margin-top:3px;font-size:11.5px;color:#38bdf8">🚗 <b>رقم الليفرور:</b> ${esc(o.driverName || 'المندوب')} ${o.driverPhone ? `<a href="tel:${esc(o.driverPhone)}" dir="ltr" style="color:#4ade80;font-weight:700">${esc(o.driverPhone)}</a>` : '<span class="text-muted">(غير مسجل في DHD)</span>'}</div>`
+        : (n.isInDelivery ? `<div style="margin-top:3px;font-size:11px;color:#94a3b8">🚗 <b>رقم الليفرور:</b> لم يُدرج في DHD بعد</div>` : '');
       const offLine = (o.officePhone || o.officeName)
         ? `<div style="margin-top:2px;font-size:11.5px;color:#fbbf24">🏢 <b>المكتب:</b> ${esc(o.officeName || 'مكتب DHD')} ${o.officePhone ? `<a href="tel:${esc(o.officePhone)}" dir="ltr" style="color:#fde68a;font-weight:700">${esc(o.officePhone)}</a>` : ''}</div>`
         : '';
@@ -1044,8 +1044,11 @@ function renderInventory() {
       const badge = qty === 0
         ? '<span class="badge badge-red">نفذ</span>'
         : (qty <= thresh ? '<span class="badge badge-amber">منخفض</span>' : '<span class="badge badge-green">متوفر</span>');
+      const thumb = p.imageUrl
+        ? `<img src="${esc(p.imageUrl)}" alt="${esc(p.name)}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border);flex-shrink:0">`
+        : `<div style="width:42px;height:42px;border-radius:8px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">📦</div>`;
       return `<tr>
-        <td><b>${esc(p.name)}</b></td>
+        <td><div style="display:flex;align-items:center;gap:10px">${thumb}<div><b>${esc(p.name)}</b><div class="text-muted" style="font-size:11.5px">سعر البيع: <b class="text-green">${fmtMoney(sell)}</b></div></div></div></td>
         <td>${esc(p.sku || '-')}</td>
         <td>${fmtMoney(cost)}</td>
         <td>${fmtMoney(sell)}</td>
@@ -1508,9 +1511,9 @@ function renderPartnerLedger() {
         <div class="kpi-sub">مؤكدة: ${sum.confirmedCount} • بانتظار الموافقة: ${sum.pendingCount}</div>
       </div>
       <div class="kpi-card" style="--kpi-color:#a78bfa">
-        <div class="kpi-label"><span>💵 إجمالي الدولار والمصاريف</span><span>📊</span></div>
-        <div class="kpi-value">${sum.totalUsdVolume} $</div>
-        <div class="kpi-sub">مصاريف موثقة: ${fmtMoney(sum.totalExpensesDzd)}</div>
+        <div class="kpi-label"><span>💵 رصيد الدولار (المشترى / المصروف)</span><span>📊</span></div>
+        <div class="kpi-value">${sum.usdRemaining ?? sum.totalUsdVolume} $</div>
+        <div class="kpi-sub">مشترى: ${sum.totalUsdBought ?? sum.totalUsdVolume} $ • مصروف: ${sum.totalUsdSpent ?? 0} $ • دج: ${fmtMoney(sum.totalExpensesDzd)}</div>
       </div>
     `;
   }
@@ -1518,6 +1521,7 @@ function renderPartnerLedger() {
   const typeLabels = {
     transfer: '🤝 تسليم مال',
     usd_purchase: '💵 شراء دولار',
+    usd_spend: '💸 صرف دولار',
     expense: '💸 مصاريف',
     capital_in: '🏦 إيداع رأس مال',
     withdrawal: '📤 سحب شريك',
@@ -2066,9 +2070,32 @@ async function shopifyAction(id, action) {
   }
 }
 
+function handleProdImageFile(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 260;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const urlInp = document.getElementById('prodImageUrl');
+      if (urlInp) urlInp.value = c.toDataURL('image/jpeg', 0.78);
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
 function openProductModal() {
   document.getElementById('productForm').reset();
   document.getElementById('prodId').value = '';
+  const imgInp = document.getElementById('prodImageUrl');
+  if (imgInp) imgInp.value = '';
   document.getElementById('productModalTitle').textContent = '+ إضافة منتج للمحل';
   openModal('productModal');
 }
@@ -2080,6 +2107,8 @@ function editProduct(id) {
   document.getElementById('prodName').value = p.name || '';
   document.getElementById('prodSku').value = p.sku || '';
   document.getElementById('prodMatch').value = p.shopifyMatch || '';
+  const imgInp = document.getElementById('prodImageUrl');
+  if (imgInp) imgInp.value = p.imageUrl || '';
   document.getElementById('prodCost').value = p.costPrice ?? 0;
   document.getElementById('prodSell').value = p.sellPrice ?? 0;
   document.getElementById('prodQty').value = p.quantity ?? 0;
@@ -2397,6 +2426,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       name: document.getElementById('prodName').value,
       sku: document.getElementById('prodSku').value,
       shopifyMatch: document.getElementById('prodMatch').value,
+      imageUrl: document.getElementById('prodImageUrl')?.value.trim() || '',
       costPrice: Number(document.getElementById('prodCost').value) || 0,
       sellPrice: Number(document.getElementById('prodSell').value) || 0,
       quantity: Number(document.getElementById('prodQty').value) || 0,

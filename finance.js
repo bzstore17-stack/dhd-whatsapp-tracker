@@ -103,6 +103,17 @@ function computeFinancialSummary({
     const wilayaStatsMap = {};
     const productStatsMap = {};
 
+    let excludedShelfDeliveredCount = 0;
+    let excludedShelfDeliveredRevenue = 0;
+    const isExcludedShelfOrder = (itemsList) => {
+        if (settings.excludeShelfFromDelivered === false) return false;
+        const txt = (itemsList || []).map((it) => stripText(it.name || '')).join(' ');
+        if (!txt) return false;
+        const isShoeRack = txt.includes('احذية') || txt.includes('حاملة') || txt.includes('porte') || txt.includes('chaussure');
+        const isShelf = txt.includes('رفوف') || txt.includes('تنظيم') || txt.includes('etagere') || txt.includes('shelf');
+        return isShelf && !isShoeRack;
+    };
+
     for (const order of dhdOrders) {
         const ns = normalizeDhdStatus(order);
         const wKey = ns.wilayaName || 'غير محددة';
@@ -150,6 +161,11 @@ function computeFinancialSummary({
         }
 
         if (ns.isDelivered) {
+            if (isExcludedShelfOrder(items)) {
+                excludedShelfDeliveredCount++;
+                excludedShelfDeliveredRevenue += ns.amount;
+                continue;
+            }
             countDelivered++;
             deliveredRevenue += ns.amount;
             totalDeliveryFees += ns.deliveryFee;
@@ -296,7 +312,18 @@ function computeFinancialSummary({
         let campDelivFees = 0;
         let campReturnFees = 0;
 
-        for (const order of dhdOrders) {
+        let excludedShelfDeliveredCount = 0;
+    let excludedShelfDeliveredRevenue = 0;
+    const isExcludedShelfOrder = (itemsList) => {
+        if (settings.excludeShelfFromDelivered === false) return false;
+        const txt = (itemsList || []).map((it) => stripText(it.name || '')).join(' ');
+        if (!txt) return false;
+        const isShoeRack = txt.includes('احذية') || txt.includes('حاملة') || txt.includes('porte') || txt.includes('chaussure');
+        const isShelf = txt.includes('رفوف') || txt.includes('تنظيم') || txt.includes('etagere') || txt.includes('shelf');
+        return isShelf && !isShoeRack;
+    };
+
+    for (const order of dhdOrders) {
             const ns = normalizeDhdStatus(order);
             const items = parseOrderItems(order);
             let matches = isAllStore;

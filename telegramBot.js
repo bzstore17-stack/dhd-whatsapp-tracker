@@ -66,10 +66,13 @@ function computePartnerLedgerSummary(entries = [], appSettings = {}) {
     const p2Name = appSettings.partner2Name || 'مصطفى إبراهيمي';
 
     const stats = {
-        partner1: { name: p1Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0, workerWagesPaid: 0 },
-        partner2: { name: p2Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0, workerWagesPaid: 0 },
+        partner1: { name: p1Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, usdSpent: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0, workerWagesPaid: 0 },
+        partner2: { name: p2Name, capitalIn: 0, expensesPaid: 0, usdBought: 0, usdSpent: 0, withdrawn: 0, sentToOther: 0, receivedFromOther: 0, workerWagesPaid: 0 },
         totalDzdVolume: 0,
         totalUsdVolume: 0,
+        totalUsdBought: 0,
+        totalUsdSpent: 0,
+        usdRemaining: 0,
         totalExpensesDzd: 0,
         totalWorkerWagesDzd: 0,
         confirmedCount: 0,
@@ -102,7 +105,15 @@ function computePartnerLedgerSummary(entries = [], appSettings = {}) {
         } else if (e.type === 'usd_purchase') {
             who.expensesPaid += dzd;
             who.usdBought += usd;
+            stats.totalUsdBought += usd;
             stats.totalExpensesDzd += dzd;
+        } else if (e.type === 'usd_spend') {
+            who.usdSpent += usd;
+            stats.totalUsdSpent += usd;
+            if (dzd > 0) {
+                who.expensesPaid += dzd;
+                stats.totalExpensesDzd += dzd;
+            }
         } else if (e.type === 'withdrawal') {
             who.withdrawn += dzd;
         } else if (e.type === 'transfer') {
@@ -111,6 +122,7 @@ function computePartnerLedgerSummary(entries = [], appSettings = {}) {
         }
     }
 
+    stats.usdRemaining = Math.round((stats.totalUsdBought - stats.totalUsdSpent) * 100) / 100;
     // صافي مساهمة كل شريك = (ما وضعه كرأس مال + ما دفعه كمصاريف/شراء دولار + ما سلّمه للشريك) - (ما سحبه + ما استلمه من الشريك)
     const p1Net = (stats.partner1.capitalIn + stats.partner1.expensesPaid + stats.partner1.sentToOther) - (stats.partner1.withdrawn + stats.partner1.receivedFromOther);
     const p2Net = (stats.partner2.capitalIn + stats.partner2.expensesPaid + stats.partner2.sentToOther) - (stats.partner2.withdrawn + stats.partner2.receivedFromOther);
@@ -149,7 +161,8 @@ async function parsePartnerMessageWithAI({ text = '', voiceBuffer = null, voiceM
 
 أنواع العمليات (type):
 - "transfer": تسليم أو تحويل أموال بين الشريكين ("عطيتك 10 ملايين"، "بعثتلك 50 دولار")
-- "usd_purchase": شراء دولار أو يورو للإعلانات/الشغل ("شريت 100 دولار")
+- "usd_purchase": شراء دولار أو يورو للإعلانات/الشغل ("شريت 10 دولار"، "شريت 100 دولار")
+- "usd_spend": صرف أو إنفاق دولار في الإعلانات أو الشغل ("صرفت 20 دولار"، "دفعت 50 دولار سبونسور")
 - "expense": مصاريف شغل، شراء سلعة، كرتون، تغليف، إعلانات ("شريت كرتون"، "دفعت للسبونسور")
 - "worker_wage": خلاص أو أجرة عامل أو العمال ("خلصت العمال 400 ألف"، "خلصت أمين 200 ألف"، "مديت لعلي حق اليوم")
 - "capital_in": إيداع رأس مال في الصندوق ("حطيت 7 ملايين في الصندوق")
@@ -159,7 +172,7 @@ async function parsePartnerMessageWithAI({ text = '', voiceBuffer = null, voiceM
 أجب بـ JSON فقط بدون أي نص إضافي:
 {
   "isFinancial": true/false,
-  "type": "transfer|usd_purchase|expense|worker_wage|capital_in|withdrawal|settlement|chat",
+  "type": "transfer|usd_purchase|usd_spend|expense|worker_wage|capital_in|withdrawal|settlement|chat",
   "amountDzd": 0,
   "amountUsd": 0,
   "workerName": "اسم العامل أو 'العمال' إذا ذُكر في worker_wage",
@@ -192,7 +205,8 @@ async function parsePartnerMessageWithAI({ text = '', voiceBuffer = null, voiceM
 
 const TYPE_LABELS = {
     transfer: '🤝 تسليم/إرسال مال بين الشركاء',
-    usd_purchase: '💵 شراء دولار / تمويل إعلانات',
+    usd_purchase: '💵 شراء دولار',
+    usd_spend: '💸 صرف دولار (إعلانات/شغل)',
     expense: '💸 مصاريف ومشتريات شغل',
     worker_wage: '👷 خلاص / أجرة العمال',
     capital_in: '🏦 إيداع رأس مال',
@@ -362,6 +376,7 @@ async function handleTelegramUpdate(update, { appSettings, config, saveSettingsF
    • سحب/استلم: ${(s.partner2.withdrawn + s.partner2.receivedFromOther).toLocaleString()} دج
 
 ⚖️ *الخلاصة:* *${s.balanceSummary}*
+💵 الدولار: مشترى *${s.totalUsdBought} $* | مصروف *${s.totalUsdSpent} $* | المتبقي *${s.usdRemaining} $*
 ✅ عمليات مؤكدة: *${s.confirmedCount}* | ⏳ بانتظار الموافقة: *${s.pendingCount}*`;
         await tgCall(token, 'sendMessage', { chat_id: chatId, text: reply, parse_mode: 'Markdown' }).catch(() => {});
         return;

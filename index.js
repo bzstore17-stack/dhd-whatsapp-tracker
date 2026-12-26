@@ -783,8 +783,8 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
         return {
             ...o,
             norm,
-            driverName: o.driver_name || trInfo.driverName || '',
-            driverPhone: o.driver_phone || trInfo.driverPhone || '',
+            driverName: o.driver_name || o.livreur || o.livreur_name || trInfo.driverName || '',
+            driverPhone: o.driver_phone || o.livreur_phone || o.phone_livreur || trInfo.driverPhone || '',
             officeName,
             officePhone,
             officeAddress: desk.hub_location_adresse || deskLookup?.officeAddress || '',
@@ -1837,13 +1837,45 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 order.confirmationStatus = action === 'cancel' ? 'cancelled' : action;
                 order.lastUpdatedBy = actor;
                 order.updatedAt = new Date().toISOString();
-                const lbl = action === 'cancel' ? 'تم إلغاء الطلبية' : (action === 'no_answer' ? 'تحديث الحالة: لم يرد' : 'تحديث الحالة: الهاتف مغلق');
+                if (action === 'no_answer') {
+                    order.callAttempts = Math.max(3, (Number(order.callAttempts) || 0) + 1);
+                }
+                const lbl = action === 'cancel' ? 'تم إلغاء الطلبية' : (action === 'no_answer' ? 'تحديث الحالة: لم يرد (3 محاولات)' : 'تحديث الحالة: الهاتف مغلق');
                 order.history = [...(order.history || []), { at: order.updatedAt, event: `${lbl} (${actor})` }];
                 await db.upsert('shopify_orders', order);
                 await logActivity(actor, `${lbl} — ${order.shopifyOrderName || order.reference}`, order.customerName);
                 googleSheets.pushOrderToGoogleSheet(order, appSettings).catch(() => {});
                 if (action === 'cancel') cancelShopifyOrder(order, appSettings).catch(() => {});
-                return sendJson(res, 200, { ok: true, message: `✅ ${lbl} (${actor})` });
+                let partnerNotified = false;
+                if (action === 'no_answer' && isConnected) {
+                    const mustafaPhone = String(appSettings.partner2Phone || '0666473014').trim();
+                    const mustafaJid = formatWhatsAppNumber(mustafaPhone);
+                    if (mustafaJid) {
+                        const prodTxt = (order.items || []).map((i) => `${i.name} ×${i.qty}`).join('، ') || 'طلبية';
+                        const alertMsg =
+`📞 *تنبيه: زبون لم يرد (بعد 3 مكالمات)*
+
+👤 الزبون: *${order.customerName}*
+📱 الهاتف: *${order.phone}*
+📍 الولاية: ${order.wilaya} - ${order.commune}
+🛒 المنتج: ${prodTxt}
+💰 المبلغ: *${Math.round(Number(order.totalAmount) || 0).toLocaleString()} دج*
+🆔 الطلب: *${order.shopifyOrderName || order.reference}*
+
+أخي مصطفى، هذا الزبون لم يرد على المكالمات — من فضلك اتصل به أنت الآن! 🙏`;
+                        try {
+                            await sendWhatsAppMessage(mustafaJid, alertMsg);
+                            partnerNotified = true;
+                        } catch (e) {}
+                    }
+                }
+                return sendJson(res, 200, {
+                    ok: true,
+                    partnerNotified,
+                    message: action === 'no_answer'
+                        ? (partnerNotified ? '✅ تم تسجيل "لم يرد" وإرسال تنبيه واتساب لمصطفى إبراهيمي!' : '✅ تم تسجيل "لم يرد" (تعذر إرسال واتساب لمصطفى — تأكد من ربط الواتساب)')
+                        : `✅ ${lbl} (${actor})`
+                });
             }
             if (action === 'confirm' || action === 'send-dhd') {
                 order.confirmationStatus = 'confirmed';
@@ -1869,6 +1901,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 name: String(b.name || '').trim(),
                 sku: String(b.sku || '').trim(),
                 shopifyMatch: String(b.shopifyMatch || '').trim(),
+                imageUrl: String(b.imageUrl || '').trim(),
                 costPrice: Number(b.costPrice) || 0,
                 sellPrice: Number(b.sellPrice) || 0,
                 quantity: Math.max(0, parseInt(b.quantity, 10) || 0),
@@ -1933,6 +1966,7 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
                 name: String(b.name ?? existing.name).trim(),
                 sku: String(b.sku ?? existing.sku).trim(),
                 shopifyMatch: String(b.shopifyMatch ?? existing.shopifyMatch).trim(),
+                imageUrl: b.imageUrl !== undefined ? String(b.imageUrl || '').trim() : (existing.imageUrl || ''),
                 costPrice: Number(b.costPrice ?? existing.costPrice) || 0,
                 sellPrice: Number(b.sellPrice ?? existing.sellPrice) || 0,
                 quantity: Math.max(0, parseInt(b.quantity ?? existing.quantity, 10) || 0),
@@ -4163,7 +4197,7 @@ async function checkAndNotifyOrders() {
     const activeToEnrich = cachedOrders.filter((o) => {
         const nn = dhd.normalizeDhdStatus(o);
         return nn.isInDelivery || nn.isTentative || nn.isAtHub;
-    }).slice(0, 25);
+    }).slice(0, 45);
     if (activeToEnrich.length > 0) {
         await Promise.all(activeToEnrich.map((o) => dhd.fetchTrackingInfo(o.tracking, config).catch(() => null)));
     }

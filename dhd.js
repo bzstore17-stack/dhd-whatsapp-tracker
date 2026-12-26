@@ -619,17 +619,17 @@ async function fetchTrackingInfo(tracking, config, force = false) {
         });
         const d = res.data || {};
         const acts = Array.isArray(d.activity) ? d.activity : [];
-        let driverName = '';
-        let driverPhone = '';
+        let driverName = String(d.driver_name || d.livreur || d.driver || '').trim();
+        let driverPhone = cleanLocalPhone(d.driver_phone || d.livreur_phone || d.phone_driver || '');
         let lastStation = String(d.currentStation || '').trim();
         let lastReason = '';
         for (let i = acts.length - 1; i >= 0; i--) {
             const a = acts[i] || {};
-            if (!driverName && a.driver) driverName = String(a.driver).trim();
+            if (!driverName && (a.driver || a.livreur)) driverName = String(a.driver || a.livreur).trim();
             if (!lastStation && a.station) lastStation = String(a.station).trim();
             if (!lastReason && a.reason) lastReason = String(a.reason).trim();
             if (!driverPhone) {
-                const joined = `${a.driver || ''} ${a.details || ''} ${a.content || ''} ${a.reason || ''}`;
+                const joined = `${a.driver_phone || ''} ${a.phone || ''} ${a.mobile || ''} ${a.driver || ''} ${a.livreur || ''} ${a.details || ''} ${a.content || ''} ${a.reason || ''}`;
                 const pm = joined.match(/(?:\+?213|0)[\s.-]*[567](?:[\s.-]*\d){8}/);
                 if (pm) driverPhone = cleanLocalPhone(pm[0]);
             }
