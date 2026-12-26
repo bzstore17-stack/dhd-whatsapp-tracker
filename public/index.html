@@ -189,10 +189,18 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>🔄 مسار الطلبيات (Shopify ← WhatsApp ← DHD ← تسليم)</h3>
+            <h3><span class="sky-pulse-dot"></span>🔄 مسار الطلبيات الحي (Shopify ← WhatsApp ← DHD ← تسليم)</h3>
             <button class="btn btn-sm" onclick="switchView('orders')">عرض الكل ←</button>
           </div>
           <div id="pipelineBox" class="pipeline"></div>
+        </div>
+
+        <div class="panel" style="margin-bottom:16px">
+          <div class="panel-header">
+            <h3><span class="sky-pulse-dot"></span>🌊 التدفق السماوي للطلبيات والتوصيل (آخر 7 أيام)</h3>
+            <span class="badge badge-info">تحديث حي</span>
+          </div>
+          <canvas id="overviewWaveCanvas" width="900" height="210" style="width:100%;height:auto;display:block"></canvas>
         </div>
 
         <div class="grid-2">

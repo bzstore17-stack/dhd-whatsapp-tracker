@@ -628,14 +628,15 @@ function renderOverview() {
   `;
 
   document.getElementById('pipelineBox').innerHTML = `
-    <div class="pipe-step"><span class="pipe-num text-warn">${shopify.pendingConfirmation}</span><span class="pipe-lbl">بانتظار تأكيد واتساب</span></div>
-    <div class="pipe-step"><span class="pipe-num text-info">${orders.preparing + orders.toWilaya}</span><span class="pipe-lbl">تحضير / إلى الولاية</span></div>
-    <div class="pipe-step"><span class="pipe-num" style="color:#67e8f9">${orders.atHub}</span><span class="pipe-lbl">في المركز / المكتب</span></div>
-    <div class="pipe-step"><span class="pipe-num text-info">${orders.inDelivery}</span><span class="pipe-lbl">قيد التوصيل</span></div>
+    <div class="pipe-step"><span class="pipe-num text-warn">${shopify.pendingConfirmation}</span><span class="pipe-lbl"><span class="sky-pulse-dot"></span>بانتظار تأكيد واتساب</span></div>
+    <div class="pipe-step"><span class="pipe-num text-info">${orders.preparing + orders.toWilaya}</span><span class="pipe-lbl"><span class="sky-pulse-dot"></span>تحضير / إلى الولاية</span></div>
+    <div class="pipe-step"><span class="pipe-num" style="color:#67e8f9">${orders.atHub}</span><span class="pipe-lbl"><span class="sky-pulse-dot"></span>في المركز / المكتب</span></div>
+    <div class="pipe-step"><span class="pipe-num text-info">${orders.inDelivery}</span><span class="pipe-lbl"><span class="sky-pulse-dot"></span>قيد التوصيل</span></div>
     <div class="pipe-step"><span class="pipe-num text-warn">${orders.tentative + orders.postponed}</span><span class="pipe-lbl">لم يرد / مؤجلة</span></div>
     <div class="pipe-step"><span class="pipe-num text-green">${orders.delivered}</span><span class="pipe-lbl">تم التسليم ✔️</span></div>
     <div class="pipe-step"><span class="pipe-num text-red">${orders.returned + orders.cancelled}</span><span class="pipe-lbl">روتور / ملغاة</span></div>
   `;
+  renderOverviewWaveChart();
 
   const bars = [
     ['المبيعات المسلمة', revenue.delivered, '#22c55e'],
@@ -964,7 +965,7 @@ function renderOrders() {
           <td><b>${esc(o.wilaya)}</b> <span class="text-muted" style="font-size:12px">(${esc(o.commune)})</span>${drvInfo}${offInfo}</td>
           <td>${itemsStr}<div><b>${fmtMoney(o.totalAmount)}</b></div></td>
           <td>${sched ? `<span class="badge badge-purple">${esc(sched)}</span>` : '<span class="text-muted">—</span>'}</td>
-          <td><span class="badge ${pCls}">${pLbl}</span>${dhdLiveBadge}${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ ${esc(o.confirmedBy)}</span></div>` : ''}</td>
+          <td><span class="badge ${pCls}">${eff === 'in_delivery' ? '<span class="sky-pulse-dot"></span>' : ''}${pLbl}</span>${dhdLiveBadge}${o.confirmedBy ? `<div style="margin-top:4px"><span class="badge badge-info" style="font-size:11px">✍️ ${esc(o.confirmedBy)}</span></div>` : ''}</td>
           <td>
             <div class="actions-cell">
               <button class="btn btn-sm ${eff === 'contacted' ? 'btn-warn' : ''}" onclick="updateOrderField('${oid}', { trackingStatus: 'contacted' })">📞 تم الاتصال</button>
@@ -1010,7 +1011,7 @@ function renderOrders() {
         <td dir="ltr" style="text-align:right"><a href="tel:${esc(n.phone)}" style="color:#4ade80;font-weight:700">${esc(n.phone)}</a></td>
         <td><b>${esc(n.wilayaName)}</b><div class="text-muted" style="font-size:12px">${esc(n.address)}</div>${drvLine}${offLine}</td>
         <td><b>${fmtMoney(n.amount)}</b></td>
-        <td><span class="badge badge-${esc(n.color)}">${esc(n.labelAr)}</span></td>
+        <td><span class="badge badge-${esc(n.color)}">${n.isInDelivery ? '<span class="sky-pulse-dot"></span>' : ''}${esc(n.labelAr)}</span></td>
         <td class="text-muted" style="font-size:12px">${esc(n.reason || n.rawStatus || '-')}</td>
       </tr>`;
     }).join('');
@@ -3908,3 +3909,108 @@ function toggleLanguageMode() {
 
 applyThemeMode(localStorage.getItem('bz_theme') || 'dark');
 applyLanguageMode(localStorage.getItem('bz_lang') || 'ar');
+
+let waveAnimPhase = 0;
+let waveRafId = null;
+
+function renderOverviewWaveChart() {
+  const canvas = document.getElementById('overviewWaveCanvas');
+  if (!canvas || !canvas.getContext || !state.dashboard) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const shOrders = state.dashboard.shopifyOrders || [];
+
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const ymd = getAlgiersYmd(new Date(Date.now() - i * 86400000));
+    const count = shOrders.filter((o) => getAlgiersYmd(o.createdAt || o.updatedAt) === ymd).length;
+    days.push({ label: ymd.slice(5), count });
+  }
+  const maxV = Math.max(4, ...days.map((d) => d.count));
+
+  const draw = () => {
+    waveAnimPhase += 0.035;
+    ctx.clearRect(0, 0, W, H);
+    const padL = 42, padR = 24, padT = 22, padB = 34;
+    const cw = W - padL - padR;
+    const ch = H - padT - padB;
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= 3; g++) {
+      const gy = padT + (ch / 3) * g;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(W - padR, gy);
+      ctx.stroke();
+    }
+
+    const pts = days.map((d, idx) => {
+      const x = padL + (idx / (days.length - 1)) * cw;
+      const waveOffset = Math.sin(waveAnimPhase + idx * 0.9) * 3;
+      const y = padT + ch - (d.count / maxV) * (ch * 0.85) + waveOffset;
+      return { x, y, ...d };
+    });
+
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + ch);
+    grad.addColorStop(0, 'rgba(56, 189, 248, 0.48)');
+    grad.addColorStop(1, 'rgba(14, 165, 233, 0.02)');
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, padT + ch);
+    pts.forEach((p, idx) => {
+      if (idx === 0) ctx.lineTo(p.x, p.y);
+      else {
+        const prev = pts[idx - 1];
+        const cx = (prev.x + p.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, p.y, p.x, p.y);
+      }
+    });
+    ctx.lineTo(pts[pts.length - 1].x, padT + ch);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(p.x, p.y);
+      else {
+        const prev = pts[idx - 1];
+        const cx = (prev.x + p.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, p.y, p.x, p.y);
+      }
+    });
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    pts.forEach((p) => {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fill();
+      ctx.strokeStyle = '#0ea5e9';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#bae6fd';
+      ctx.font = 'bold 11px Tahoma, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(p.count), p.x, p.y - 10);
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillText(p.label, p.x, H - 12);
+    });
+
+    if (document.getElementById('view-overview')?.classList.contains('active')) {
+      waveRafId = requestAnimationFrame(draw);
+    } else {
+      waveRafId = null;
+    }
+  };
+
+  if (waveRafId) cancelAnimationFrame(waveRafId);
+  draw();
+}

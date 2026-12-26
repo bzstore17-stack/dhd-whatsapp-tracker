@@ -1,27 +1,54 @@
 :root {
-  --bg: #080f1c;
-  --bg-elev: #0f1a2e;
-  --surface: #132038;
-  --surface-2: #192a47;
-  --border: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.28);
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --accent: #22c55e;
-  --accent-dim: rgba(34, 197, 94, 0.14);
-  --accent-hover: #16a34a;
+  --bg: #061224;
+  --bg-elev: rgba(10, 24, 48, 0.85);
+  --surface: rgba(11, 27, 54, 0.74);
+  --surface-2: rgba(17, 40, 78, 0.8);
+  --border: rgba(56, 189, 248, 0.2);
+  --border-strong: rgba(56, 189, 248, 0.45);
+  --text: #f0f9ff;
+  --muted: #93c5fd;
+  --accent: #0ea5e9;
+  --accent-dim: rgba(14, 165, 233, 0.16);
+  --accent-hover: #0284c7;
   --info: #38bdf8;
-  --info-dim: rgba(56, 189, 248, 0.14);
+  --info-dim: rgba(56, 189, 248, 0.16);
   --warn: #f59e0b;
   --warn-dim: rgba(245, 158, 11, 0.14);
-  --danger: #ef4444;
-  --danger-dim: rgba(239, 68, 68, 0.14);
-  --purple: #a78bfa;
-  --purple-dim: rgba(167, 139, 250, 0.14);
+  --danger: #fb7185;
+  --danger-dim: rgba(251, 113, 133, 0.14);
+  --purple: #7dd3fc;
+  --purple-dim: rgba(125, 211, 252, 0.14);
   --radius: 16px;
   --radius-sm: 10px;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow: 0 12px 36px rgba(2, 12, 27, 0.55), 0 0 24px rgba(56, 189, 248, 0.08);
   --sidebar-w: 256px;
+}
+
+@keyframes skyAuroraFlow {
+  0% { background-position: 0% 50%, 100% 0%; }
+  50% { background-position: 100% 50%, 0% 100%; }
+  100% { background-position: 0% 50%, 100% 0%; }
+}
+
+@keyframes skyPulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.75); transform: scale(1); }
+  50% { box-shadow: 0 0 0 8px rgba(56, 189, 248, 0); transform: scale(1.18); }
+}
+
+@keyframes skyBorderGlow {
+  0%, 100% { border-color: rgba(56, 189, 248, 0.22); }
+  50% { border-color: rgba(56, 189, 248, 0.48); }
+}
+
+.sky-pulse-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #38bdf8;
+  margin-left: 6px;
+  vertical-align: middle;
+  animation: skyPulseDot 1.8s infinite ease-in-out;
 }
 
 [data-theme="light"] {
@@ -67,11 +94,36 @@ html[data-theme="light"] body {
 html, body {
   margin: 0;
   padding: 0;
-  background: radial-gradient(circle at 10% 0%, #10203b 0%, var(--bg) 45%);
+  background-color: #061224;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(56, 189, 248, 0.18) 0%, transparent 45%);
+  background-size: 160% 160%, 160% 160%;
+  animation: skyAuroraFlow 14s ease-in-out infinite;
   color: var(--text);
   font-family: "Cairo", system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
+}
+
+.panel, .kpi, .kpi-card, .sidebar, .login-card, .modal {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  transition: border-color 0.28s ease, box-shadow 0.28s ease, transform 0.22s ease;
+}
+
+.panel:hover, .kpi:hover, .kpi-card:hover {
+  border-color: rgba(56, 189, 248, 0.58);
+  box-shadow: 0 0 26px rgba(56, 189, 248, 0.22), inset 0 1px 0 rgba(125, 211, 252, 0.25);
+  transform: translateY(-2px);
+}
+
+.pipe-step {
+  position: relative;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: rgba(14, 165, 233, 0.08);
+  animation: skyBorderGlow 3.2s infinite ease-in-out;
 }
 
 a {
