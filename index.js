@@ -27,10 +27,22 @@ process.on('unhandledRejection', (reason) => {
     console.error('⚠️ Promise غير معالج:', reason);
 });
 
-// تحميل الإعدادات الأساسية
-const config = require('./config.json');
+// تحميل الإعدادات الأساسية مع إعطاء الأولوية لمتغيرات البيئة (Environment Variables)
+const fileConfig = fs.existsSync(path.join(__dirname, 'config.json')) ? require('./config.json') : {};
+const config = {
+    ...fileConfig,
+    dhd_api_token: process.env.DHD_API_TOKEN || fileConfig.dhd_api_token || '',
+    dhd_api_url: process.env.DHD_API_URL || fileConfig.dhd_api_url || 'https://platform.dhd-dz.com/api/v1/get/orders',
+    my_phone_number: process.env.MY_PHONE_NUMBER || fileConfig.my_phone_number || '',
+    traccar_sms_token: process.env.TRACCAR_SMS_TOKEN || fileConfig.traccar_sms_token || '',
+    meta_page_token: process.env.META_PAGE_TOKEN || fileConfig.meta_page_token || '',
+    gemini_api_key: process.env.GEMINI_API_KEY || fileConfig.gemini_api_key || '',
+    store_url: process.env.STORE_URL || fileConfig.store_url || ''
+};
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const serverStartedAt = Date.now();
+const sessionSecretFromEnv = Boolean(process.env.SESSION_SECRET);
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(String(config.dhd_api_token || 'bz-store-default-secret')).digest('hex');
 
 // متغيرات الحالة والربط
@@ -42,6 +54,10 @@ let intervalsStarted = false;
 let lastCheckedMinute = '';
 let cachedOrders = [];
 let appSettings = {};
+let waDisconnectAlertTimer = null;
+let waDisconnectedAlertSent = false;
+let waLastDisconnectReason = '';
+let waReconnectInProgress = false;
 
 function getStoreUrl() {
     return process.env.STORE_URL || appSettings.storeUrl || config.store_url || '';
@@ -909,7 +925,9 @@ async function buildDashboardPayload(sessionUser = { role: 'admin', name: 'ال�
             smsConfigured: Boolean(process.env.TRACCAR_SMS_TOKEN || config.traccar_sms_token),
             metaConfigured: Boolean(process.env.META_PAGE_TOKEN || appSettings.metaPageToken || config.meta_page_token),
             shopifySecretConfigured: Boolean(process.env.SHOPIFY_WEBHOOK_SECRET),
-            authEnabled: Boolean(getDashboardPassword())
+            authEnabled: Boolean(getDashboardPassword()),
+            sessionSecretFromEnv,
+            uptimeSeconds: Math.floor((Date.now() - serverStartedAt) / 1000)
         },
         settings: safeSettings,
         summary: isStaffOnly ? {
@@ -1609,6 +1627,20 @@ ${storeUrl ? `أو اطلب مباشرة من متجرنا:\n${storeUrl}\n` : ''
             await dhd.loadDhdMetadata(config);
             await checkAndNotifyOrders();
             return sendJson(res, 200, { ok: true, count: cachedOrders.length });
+        }
+
+        if (pathname === '/api/whatsapp/reconnect' && req.method === 'POST') {
+            if (isConnected) {
+                return sendJson(res, 200, { ok: true, alreadyConnected: true, message: '✅ واتساب متصل بالفعل' });
+            }
+            if (waReconnectInProgress) {
+                return sendJson(res, 200, { ok: true, message: '⏳ جاري محاولة إعادة الاتصال حالياً...' });
+            }
+            waReconnectInProgress = true;
+            startWhatsApp()
+                .catch((e) => console.error('⚠️ خطأ إعادة ربط واتساب:', e.message))
+                .finally(() => { waReconnectInProgress = false; });
+            return sendJson(res, 200, { ok: true, message: '🔄 تم إرسال أمر إعادة الاتصال بالواتساب، انتظر بضع ثوانٍ أو افتح /qr' });
         }
 
         if (pathname === '/api/export.csv' && req.method === 'GET') {
@@ -3513,6 +3545,22 @@ async function startWhatsApp() {
             currentQrDataUrl = null;
             currentPairingCode = null;
             pairingRequested = false;
+            if (waDisconnectAlertTimer) {
+                clearTimeout(waDisconnectAlertTimer);
+                waDisconnectAlertTimer = null;
+            }
+            if (waDisconnectedAlertSent) {
+                waDisconnectedAlertSent = false;
+                const tgTok = telegramBot.getTelegramToken(appSettings, config);
+                const groupId = appSettings.telegramGroupId;
+                if (tgTok && groupId) {
+                    axios.post(`https://api.telegram.org/bot${tgTok}/sendMessage`, {
+                        chat_id: groupId,
+                        text: `✅ *تم استرجاع اتصال واتساب (${getStoreName()}) بنجاح!*`,
+                        parse_mode: 'Markdown'
+                    }).catch(() => {});
+                }
+            }
             console.log(`\n✅ تم الاتصال بنجاح بـ واتساب الرقم (${config.my_phone_number})!`);
             console.log(`⏰ الأوقات المحددة للتقرير اليومي هي: ${(config.scheduled_times || []).join(' - ')}`);
 
@@ -3655,8 +3703,27 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
             pairingRequested = false;
 
             const statusCode = lastDisconnect?.error?.output?.statusCode;
+            waLastDisconnectReason = String(statusCode || lastDisconnect?.error?.message || 'غير معروف');
             const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-            console.log(`\n🔴 واتساب انقطع! (كود: ${statusCode || 'غير معروف'})`);
+            console.log(`\n🔴 واتساب انقطع! (كود: ${waLastDisconnectReason})`);
+
+            if (!waDisconnectAlertTimer && !waDisconnectedAlertSent) {
+                waDisconnectAlertTimer = setTimeout(async () => {
+                    waDisconnectAlertTimer = null;
+                    if (isConnected || waDisconnectedAlertSent) return;
+                    waDisconnectedAlertSent = true;
+                    const tgTok = telegramBot.getTelegramToken(appSettings, config);
+                    const groupId = appSettings.telegramGroupId;
+                    if (tgTok && groupId) {
+                        const qrUrl = `${getPublicBaseUrl()}/qr`;
+                        await axios.post(`https://api.telegram.org/bot${tgTok}/sendMessage`, {
+                            chat_id: groupId,
+                            text: `🚨 *تنبيه عاجل: واتساب ${getStoreName()} منفصل منذ أكثر من دقيقتين!*\n\n⚠️ السبب: \`${waLastDisconnectReason}\`\n🔑 أعد الربط فوراً من هنا:\n${qrUrl}`,
+                            parse_mode: 'Markdown'
+                        }).catch(() => {});
+                    }
+                }, 2 * 60 * 1000);
+            }
 
             if (!shouldReconnect) {
                 console.log('🗑️ تم تسجيل الخروج، جاري حذف الجلسة وإعادة التشغيل...');
@@ -3722,26 +3789,28 @@ ${pSum ? `\n🤝 *دفتر الشراكة (شراكة عمل):*\n⚖️ ${pSum.b
                 const from = msg.key.remoteJid;
                 if (!from || from.endsWith('@g.us')) continue;
 
-                // إذا ردّ مسؤول المحل بنفسه، ألغِ مؤقت الـ 5 دقائق فوراً
+                // إذا ردّ مسؤول المحل بنفسه، ألغِ مؤقت الـ 5 دقائق فوراً واحفظ في قاعدة البيانات
                 if (msg.key.fromMe) {
                     const pendingT = waUnansweredTimers.get(from);
                     if (pendingT) {
                         clearTimeout(pendingT);
                         waUnansweredTimers.delete(from);
                     }
+                    if (appSettings.waPendingReplies && appSettings.waPendingReplies[from]) {
+                        const nextPending = { ...(appSettings.waPendingReplies || {}) };
+                        delete nextPending[from];
+                        appSettings = await db.saveSettings({ waPendingReplies: nextPending });
+                    }
                 } else {
                     const prevT = waUnansweredTimers.get(from);
                     if (prevT) clearTimeout(prevT);
-                    const timerId = setTimeout(async () => {
+                    const dueAt = Date.now() + 5 * 60 * 1000;
+                    const nextPending = { ...(appSettings.waPendingReplies || {}), [from]: { dueAt } };
+                    appSettings = await db.saveSettings({ waPendingReplies: nextPending });
+                    const timerId = setTimeout(() => {
                         waUnansweredTimers.delete(from);
-                        const lastBusy = waBusyLastSent.get(from) || 0;
-                        if (Date.now() - lastBusy < 2 * 60 * 60 * 1000) return;
-                        waBusyLastSent.set(from, Date.now());
-                        await sendWhatsAppMessage(
-                            from,
-                            `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`
-                        ).catch(() => {});
-                    }, 5 * 60 * 1000);
+                        processDueWaBusyReplies().catch(() => {});
+                    }, 5 * 60 * 1000 + 1500);
                     waUnansweredTimers.set(from, timerId);
                 }
 
@@ -4602,6 +4671,35 @@ async function sendDailyReport() {
     await sendToAdmins(reportMsg);
 }
 
+async function processDueWaBusyReplies() {
+    if (!isConnected || !sock) return;
+    const pending = appSettings.waPendingReplies;
+    if (!pending || typeof pending !== 'object') return;
+    const now = Date.now();
+    const lastSentMap = appSettings.waBusyLastSent || {};
+    let changed = false;
+    const nextPending = { ...pending };
+    const nextLastSent = { ...lastSentMap };
+
+    for (const [jid, rec] of Object.entries(pending)) {
+        const dueAt = Number(rec?.dueAt) || 0;
+        if (!dueAt || now < dueAt) continue;
+        delete nextPending[jid];
+        changed = true;
+        const lastBusy = Number(nextLastSent[jid]) || 0;
+        if (now - lastBusy < 2 * 60 * 60 * 1000) continue;
+        nextLastSent[jid] = now;
+        await sendWhatsAppMessage(
+            jid,
+            `مرحباً 👋\nمسؤول المحل مشغول الآن، بعد شوية يعاود يتصل بيك إن شاء الله، أو اتصل بمسؤول المحل الثاني على الرقم: *0666643014*\nشكراً لتفهمك 💚 (${getStoreName()})`
+        ).catch(() => {});
+    }
+
+    if (changed) {
+        appSettings = await db.saveSettings({ waPendingReplies: nextPending, waBusyLastSent: nextLastSent });
+    }
+}
+
 // بدء التشغيل
 async function bootstrap() {
     await db.initDB();
@@ -4625,7 +4723,9 @@ async function bootstrap() {
         }
     }
     setInterval(() => { processDueDraftOrders().catch(() => {}); }, 60 * 1000);
+    setInterval(() => { processDueWaBusyReplies().catch(() => {}); }, 30 * 1000);
     processDueDraftOrders().catch(() => {});
+    processDueWaBusyReplies().catch(() => {});
     const tgTok = telegramBot.getTelegramToken(appSettings, config);
     if (tgTok) {
         await telegramBot.initTelegramWebhook(tgTok, getPublicBaseUrl());

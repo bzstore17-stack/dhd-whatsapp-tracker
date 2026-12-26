@@ -540,8 +540,10 @@ function renderStatus() {
   if (mtBadge) mtBadge.textContent = getActiveActorName();
 
   const qrBtn = document.getElementById('qrLinkSidebar');
+  const reconBtn = document.getElementById('reconnectWaBtn');
   const waBanner = document.getElementById('waDisconnectedBanner');
   if (qrBtn) qrBtn.style.display = s.whatsappConnected ? 'none' : 'inline-flex';
+  if (reconBtn) reconBtn.style.display = s.whatsappConnected ? 'none' : 'block';
   if (waBanner) waBanner.style.display = s.whatsappConnected ? 'none' : 'flex';
 
   const secBanner = document.getElementById('securityBanner');
@@ -562,7 +564,8 @@ function renderStatus() {
     ['🤖 الذكاء الاصطناعي (Gemini)', s.geminiConfigured, s.geminiConfigured ? 'مفعّل' : 'غير مضبوط (GEMINI_API_KEY)'],
     ['📩 SMS المجاني (Traccar)', s.smsConfigured, s.smsConfigured ? 'مفعّل' : 'غير مضبوط'],
     ['💬 ماسنجر / إنستغرام (Meta)', s.metaConfigured, s.metaConfigured ? 'مربوط' : 'غير مضبوط'],
-    ['🔒 Shopify HMAC Secret', s.shopifySecretConfigured, s.shopifySecretConfigured ? 'محمي بتوقيع HMAC' : 'اختياري (SHOPIFY_WEBHOOK_SECRET)']
+    ['🔒 Shopify HMAC Secret', s.shopifySecretConfigured, s.shopifySecretConfigured ? 'محمي بتوقيع HMAC' : 'اختياري (SHOPIFY_WEBHOOK_SECRET)'],
+    ['🛡️ SESSION_SECRET & التشغيل', s.sessionSecretFromEnv, `${s.sessionSecretFromEnv ? 'مفتاح مستقل آمن' : 'افتراضي (أضف SESSION_SECRET في Render)'} • تشغيل: ${Math.floor((s.uptimeSeconds || 0) / 60)} د`]
   ];
   document.getElementById('integrationsStatus').innerHTML = list.map(([lbl, ok, desc]) =>
     `<div class="ledger-row"><span>${lbl}</span><span class="badge ${ok ? 'badge-green' : 'badge-amber'}">${desc}</span></div>`
@@ -4095,4 +4098,17 @@ function renderDhdJourneyCards(dhdList) {
       </div>
     </div>`;
   }).join('');
+}
+
+async function reconnectWhatsAppNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/whatsapp/reconnect', { method: 'POST' });
+    toast(res.message || '🔄 جاري إعادة الاتصال بالواتساب...');
+    setTimeout(() => loadDashboard().catch(() => {}), 4500);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
